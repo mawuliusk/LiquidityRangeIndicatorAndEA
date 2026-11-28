@@ -147,6 +147,9 @@ void LR_MetaLoad()
    g_metaCount = 0;
    ArrayResize(g_meta, 0);
 
+   if(LR_IsTester())
+      return;   // the tester must start clean: agent files survive between runs
+
    int h = FileOpen(LR_META_FILE, FILE_READ | FILE_TXT | FILE_ANSI);
    if(h == INVALID_HANDLE)
       return;
@@ -174,6 +177,9 @@ void LR_MetaLoad()
 
 void LR_MetaSave()
 {
+   if(LR_IsTester())
+      return;   // no persistence in the tester: keeps runs reproducible
+
    int h = FileOpen(LR_META_FILE, FILE_WRITE | FILE_TXT | FILE_ANSI);
    if(h == INVALID_HANDLE)
    {
@@ -194,6 +200,9 @@ void LR_MetaSave()
 //+------------------------------------------------------------------+
 void LR_TradesSave()
 {
+   if(LR_IsTester())
+      return;
+
    int h = FileOpen(LR_TRADE_FILE, FILE_WRITE | FILE_TXT | FILE_ANSI);
    if(h == INVALID_HANDLE)
       return;
@@ -215,6 +224,9 @@ void LR_TradesLoad()
 {
    g_tradeCount = 0;
    ArrayResize(g_trades, 0);
+
+   if(LR_IsTester())
+      return;   // never adopt tickets from a previous tester run
 
    int h = FileOpen(LR_TRADE_FILE, FILE_READ | FILE_TXT | FILE_ANSI);
    if(h == INVALID_HANDLE)
@@ -946,8 +958,11 @@ bool LR_PanelInit()
    g_btnDraw   = g_panel.AddToggle("draw",   "Draw Ranges",  g_cfg.draw);
    g_btnAlerts = g_panel.AddToggle("alerts", "Send Alerts",  g_cfg.alerts);
 
-   g_panel.EnablePersistence("LiquidityRangeEA");
-   g_panel.LoadStates();
+   if(!LR_IsTester())
+   {
+      g_panel.EnablePersistence("LiquidityRangeEA");
+      g_panel.LoadStates();
+   }
    g_panelReady = true;
    LR_SyncPanel();
    ChartRedraw();
@@ -1171,7 +1186,8 @@ void LR_EngineDeinit()
 
    if(g_panelReady)
    {
-      g_panel.SaveStates();
+      if(!LR_IsTester())
+         g_panel.SaveStates();
       g_panel.Destroy();
       g_panelReady = false;
    }

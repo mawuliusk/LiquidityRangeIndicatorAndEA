@@ -180,7 +180,9 @@ int OnInit()
    LR_Log(StringFormat("trading %s (the panel toggle overrides InpTradeEnabled)",
                        g_cfg.tradeEnabled ? "ENABLED" : "DISABLED"));
 
-   EventSetTimer(1);
+   //--- the tester drives ticks itself; a 1s timer there only slows the run
+   if(!LR_IsTester())
+      EventSetTimer(1);
 
    return INIT_SUCCEEDED;
 }

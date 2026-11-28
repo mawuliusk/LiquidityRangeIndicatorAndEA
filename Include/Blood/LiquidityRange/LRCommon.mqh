@@ -270,4 +270,12 @@ void LR_Log(const string msg)
    Print("[LiquidityRange] ", msg);
 }
 
+//+------------------------------------------------------------------+
+//| True when running inside the Strategy Tester                     |
+//+------------------------------------------------------------------+
+bool LR_IsTester()
+{
+   return (MQLInfoInteger(MQL_TESTER) > 0);
+}
+
 #endif // LR_COMMON_MQH
