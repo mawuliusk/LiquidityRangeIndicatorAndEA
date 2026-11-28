@@ -65,6 +65,7 @@ input group "Behaviour"
 input bool InpTradeEnabled = true;                   // Master trading switch
 input bool InpDrawRanges   = true;                   // Draw tracked ranges
 input bool InpSendAlerts   = true;                   // Send push notifications
+input bool InpVerboseLog   = false;                  // Log entry candidates and rejection reasons
 
 //+------------------------------------------------------------------+
 //| Build engine settings from the inputs                            |
@@ -89,6 +90,7 @@ void BuildSettings(LRSettings &s)
    s.beLevelPct      = InpBE_LevelPct;
    s.trailTriggerPct = InpTrailTriggerPct;
    s.trailLevelPct   = InpTrailLevelPct;
+   s.verbose         = InpVerboseLog;
    s.tradeEnabled    = InpTradeEnabled;
    s.draw            = InpDrawRanges;
    s.alerts          = InpSendAlerts;

@@ -466,22 +466,41 @@ bool LR_TryEntry(const string symbol, const string tfStr, const MqlRates &data[]
    if(!LR_FindEntryPOI(r, data, ph, pl, poiTime))
       return false;
 
-   bool isBuy = r.isBuy;
+   int    dg    = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
+   bool   isBuy = r.isBuy;
    double entry = isBuy ? SymbolInfoDouble(symbol, SYMBOL_ASK)
                         : SymbolInfoDouble(symbol, SYMBOL_BID);
    if(entry <= 0.0)
       return false;
 
+   if(g_cfg.verbose)
+      LR_Log(StringFormat("%s %s %s candidate: entry=%s band=[%s .. %s] "
+                          "POI low/high=%s/%s grab=%s",
+                          symbol, tfStr, isBuy ? "BUY" : "SELL",
+                          DoubleToString(entry, dg),
+                          DoubleToString(r.lv.neg25, dg),
+                          DoubleToString(r.lv.lvl50, dg),
+                          DoubleToString(pl, dg), DoubleToString(ph, dg),
+                          TimeToString(r.grabTime, TIME_DATE|TIME_MINUTES)));
+
    // entry band: -25% .. 50% (price terms, mirrored for sells)
    if(isBuy)
    {
       if(entry < r.lv.neg25 || entry >= r.lv.lvl50)
+      {
+         if(g_cfg.verbose)
+            LR_Log("   rejected: entry outside the band");
          return false;
+      }
    }
    else
    {
       if(entry > r.lv.neg25 || entry <= r.lv.lvl50)
+      {
+         if(g_cfg.verbose)
+            LR_Log("   rejected: entry outside the band");
          return false;
+      }
    }
 
    // stop beyond the entry POI.
@@ -503,9 +522,21 @@ bool LR_TryEntry(const string symbol, const string tfStr, const MqlRates &data[]
    double tp = LR_NormalizePrice(symbol, LR_PriceAt(r.lv, g_cfg.tpPct));
    double reward = isBuy ? (tp - entry) : (entry - tp);
    if(reward <= 0.0)
+   {
+      if(g_cfg.verbose)
+         LR_Log("   rejected: TP is behind the entry");
       return false;
+   }
    if(reward / risk < g_cfg.minRR)
+   {
+      if(g_cfg.verbose)
+         LR_Log(StringFormat("   rejected: RR %.2f < %.2f (entry=%s sl=%s tp=%s risk=%s reward=%s)",
+                             reward / risk, g_cfg.minRR,
+                             DoubleToString(entry, dg), DoubleToString(sl, dg),
+                             DoubleToString(tp, dg), DoubleToString(risk, dg),
+                             DoubleToString(reward, dg)));
       return false;
+   }
 
    // sizing
    double basis = g_cfg.riskBasisBalance ? AccountInfoDouble(ACCOUNT_BALANCE)
@@ -1061,8 +1092,13 @@ bool LR_EngineInit(const LRSettings &cfg, const string symbolsStr, const string 
 
    LR_ReconcilePositions();
 
-   LR_Log(StringFormat("initialised: %d symbols x %d timeframes, %d ranges tracked",
-                       g_symbolCount, g_tfCount, g_rangeCount));
+   int armed = 0;
+   for(int i = 0; i < g_rangeCount; i++)
+      if(g_ranges[i].grabbed && !g_ranges[i].retired)
+         armed++;
+
+   LR_Log(StringFormat("initialised: %d symbols x %d timeframes, %d ranges tracked (%d armed)",
+                       g_symbolCount, g_tfCount, g_rangeCount, armed));
    g_drawDirty = true;
    return true;
 }
