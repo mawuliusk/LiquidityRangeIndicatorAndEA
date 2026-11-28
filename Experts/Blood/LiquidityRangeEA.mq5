@@ -50,6 +50,15 @@ input long   InpMagic                  = 20261116;   // Magic number
 input int    InpMaxAttemptsPerRange    = 3;          // Failed attempts before a range is cancelled
 
 //+------------------------------------------------------------------+
+//| Trade management                                                 |
+//+------------------------------------------------------------------+
+input group "Trade management"
+input double InpBE_RR           = 1.0;               // Break-even: minimum risk/reward reached
+input double InpBE_LevelPct     = 75.0;              // Break-even: range level that must be reached (%)
+input double InpTrailTriggerPct = 100.0;             // Protective move: range level that triggers it (%)
+input double InpTrailLevelPct   = 25.0;              // Protective move: range level used as the new stop (%)
+
+//+------------------------------------------------------------------+
 //| Behaviour                                                        |
 //+------------------------------------------------------------------+
 input group "Behaviour"
@@ -76,6 +85,10 @@ void BuildSettings(LRSettings &s)
    s.riskBasisBalance = InpRiskOnBalance;
    s.magic           = InpMagic;
    s.maxAttempts     = InpMaxAttemptsPerRange;
+   s.beRR            = InpBE_RR;
+   s.beLevelPct      = InpBE_LevelPct;
+   s.trailTriggerPct = InpTrailTriggerPct;
+   s.trailLevelPct   = InpTrailLevelPct;
    s.tradeEnabled    = InpTradeEnabled;
    s.draw            = InpDrawRanges;
    s.alerts          = InpSendAlerts;
@@ -120,6 +133,30 @@ int OnInit()
    {
       Print("MaxAttemptsPerRange must be at least 1");
       return INIT_PARAMETERS_INCORRECT;
+   }
+   if(InpBE_RR < 0.0)
+   {
+      Print("BE_RR cannot be negative");
+      return INIT_PARAMETERS_INCORRECT;
+   }
+   if(InpBE_LevelPct <= 0.0 || InpBE_LevelPct > 125.0)
+   {
+      Print("BE_LevelPct must be in (0, 125]");
+      return INIT_PARAMETERS_INCORRECT;
+   }
+   if(InpTrailTriggerPct <= 0.0 || InpTrailTriggerPct > 125.0)
+   {
+      Print("TrailTriggerPct must be in (0, 125]");
+      return INIT_PARAMETERS_INCORRECT;
+   }
+   if(InpTrailLevelPct < -25.0 || InpTrailLevelPct > 125.0)
+   {
+      Print("TrailLevelPct must be in [-25, 125]");
+      return INIT_PARAMETERS_INCORRECT;
+   }
+   if(InpTrailTriggerPct <= InpBE_LevelPct)
+   {
+      Print("Warning: TrailTriggerPct <= BE_LevelPct - the protective move may fire before break-even");
    }
 
    LRSettings s;

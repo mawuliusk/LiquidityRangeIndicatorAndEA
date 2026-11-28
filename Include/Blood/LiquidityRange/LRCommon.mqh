@@ -120,10 +120,10 @@ struct LRTrade
    double   entry;
    double   sl;
    double   tp;
-   double   lvl25;
-   double   lvl75;
-   double   lvl100;
-   double   lvlTp;
+   double   priceTrail;      // protective stop level (from the range levels)
+   double   priceBE;         // break-even trigger level
+   double   priceTrigger;    // protective move trigger level
+   double   lvlTp;           // take-profit level, cached for management tests
    datetime opened;
    bool     beDone;
    bool     tp2Done;
@@ -148,6 +148,10 @@ struct LRSettings
    bool   riskBasisBalance;
    long   magic;
    int    maxAttempts;
+   double beRR;
+   double beLevelPct;
+   double trailTriggerPct;
+   double trailLevelPct;
    bool   tradeEnabled;
    bool   draw;
    bool   alerts;

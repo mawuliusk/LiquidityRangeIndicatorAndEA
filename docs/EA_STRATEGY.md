@@ -134,16 +134,20 @@ A violation kills the **range**, never the **open position**.
 
 **Break-even** — move SL to entry **only when both** hold:
 
-- price is at or beyond the 75% level, and
-- the trade has at least 1:1 RR.
+- price is at or beyond `InpBE_LevelPct` (default 75%), and
+- the trade has at least `InpBE_RR` (default 1:1) in unrealized profit.
 
-If 1:1 is reached but 75% is not, do nothing.
+If the RR is reached but the level is not, do nothing.
 
-**TP beyond 100%** — if `level(TP) > level(100)` and price reaches ≥ 100% of the range,
-move SL to the 25% level.
+**Protective move** — if `level(TP)` is beyond `InpTrailTriggerPct` (default 100%) and price
+reaches that trigger, move the SL to `InpTrailLevelPct` (default 25%).
 
-- Clamp: never place the SL below entry (buy) / above entry (sell). If the 25% level would be
-  worse than break-even, use break-even instead.
+- Clamp: never place the SL below entry (buy) / above entry (sell). If the protective level
+  would be worse than break-even, use break-even instead.
+- With TP at 90% the protective move is dormant; it only fires when TP is set beyond the trigger.
+
+The threshold prices are computed **once at entry** from the range levels and stored with the
+trade, so changing an input and re-attaching cannot jump the stop on a live position.
 
 All SL/TP live **server-side** on the order. The EA modifies them; it never enforces stops by
 watching price.
@@ -221,6 +225,11 @@ InpRiskOnBalance            true     // false = equity
 InpMagic                    20261116
 InpMaxAttemptsPerRange      3
 
+InpBE_RR                    1.0      // break-even: minimum RR
+InpBE_LevelPct              75.0     // break-even: range level
+InpTrailTriggerPct          100.0    // protective move: trigger level
+InpTrailLevelPct            25.0     // protective move: new stop level
+
 InpTradeEnabled             true     // master switch (UI toggle overrides)
 InpDrawRanges               true     // UI toggle
 InpSendAlerts               true     // UI toggle
@@ -238,7 +247,7 @@ InpSendAlerts               true     // UI toggle
 | Entry POI live detection | `LREngine.mqh` — `LR_FindEntryPOI` |
 | Entry band, RR, spread-aware SL | `LREngine.mqh` — `LR_TryEntry` |
 | Sizing, risk cap, stop level | `LRTrade.mqh` |
-| Break-even and 25% stop | `LREngine.mqh` — `LR_ManageTrades` |
+| Break-even and protective stop | `LREngine.mqh` — `LR_ManageTrades` (thresholds from inputs) |
 | Attempts, failures, retirement | `LR_HandleClosed`, `LR_EvalRange` |
 | Persistence | `LR_EA_META.csv`, `LR_EA_TRADES.csv` |
 | Shell / inputs | `Experts/Blood/LiquidityRangeEA.mq5` |

@@ -203,8 +203,8 @@ void LR_TradesSave()
       FileWrite(h, StringFormat("%I64u;%s;%s;%d;%.8f;%.8f;%.8f;%.8f;%.8f;%.8f;%.8f;%I64d;%d;%d",
                 g_trades[i].ticket, g_trades[i].key, g_trades[i].symbol,
                 g_trades[i].isBuy ? 1 : 0, g_trades[i].entry, g_trades[i].sl,
-                g_trades[i].tp, g_trades[i].lvl25, g_trades[i].lvl75,
-                g_trades[i].lvl100, g_trades[i].lvlTp,
+                g_trades[i].tp, g_trades[i].priceTrail, g_trades[i].priceBE,
+                g_trades[i].priceTrigger, g_trades[i].lvlTp,
                 (long)g_trades[i].opened, g_trades[i].beDone ? 1 : 0,
                 g_trades[i].tp2Done ? 1 : 0));
    }
@@ -237,9 +237,9 @@ void LR_TradesLoad()
       t.entry   = StringToDouble(f[4]);
       t.sl      = StringToDouble(f[5]);
       t.tp      = StringToDouble(f[6]);
-      t.lvl25   = StringToDouble(f[7]);
-      t.lvl75   = StringToDouble(f[8]);
-      t.lvl100  = StringToDouble(f[9]);
+      t.priceTrail   = StringToDouble(f[7]);
+      t.priceBE      = StringToDouble(f[8]);
+      t.priceTrigger = StringToDouble(f[9]);
       t.lvlTp   = StringToDouble(f[10]);
       t.opened  = (datetime)StringToInteger(f[11]);
       t.beDone  = (f[12] == "1");
@@ -541,10 +541,10 @@ bool LR_TryEntry(const string symbol, const string tfStr, const MqlRates &data[]
    t.entry  = PositionSelectByTicket(ticket) ? PositionGetDouble(POSITION_PRICE_OPEN) : entry;
    t.sl     = sl;
    t.tp     = tp;
-   t.lvl25  = r.lv.lvl25;
-   t.lvl75  = r.lv.lvl75;
-   t.lvl100 = r.lv.lvl100;
-   t.lvlTp  = tp;
+   t.priceTrail   = LR_PriceAt(r.lv, g_cfg.trailLevelPct);
+   t.priceBE      = LR_PriceAt(r.lv, g_cfg.beLevelPct);
+   t.priceTrigger = LR_PriceAt(r.lv, g_cfg.trailTriggerPct);
+   t.lvlTp        = tp;
    t.opened = TimeCurrent();
    t.beDone = false;
    t.tp2Done = false;
@@ -765,7 +765,7 @@ void LR_ManageTrades()
          continue;
       }
 
-      if(g_trades[i].lvl75 <= 0.0)
+      if(g_trades[i].priceBE <= 0.0)
          continue;   // levels unknown (reconciled position): leave untouched
 
       string symbol = g_trades[i].symbol;
@@ -781,14 +781,15 @@ void LR_ManageTrades()
       double point   = SymbolInfoDouble(symbol, SYMBOL_POINT);
       double minMove = 10.0 * point;
 
-      //--- break-even: 75% of the range AND at least 1:1
+      //--- break-even: configured range level AND configured RR
       if(!g_trades[i].beDone)
       {
          double risk0 = isBuy ? (entry - g_trades[i].sl) : (g_trades[i].sl - entry);
          if(risk0 > 0.0)
          {
-            bool rrOk  = isBuy ? ((px - entry) >= risk0) : ((entry - px) >= risk0);
-            bool lvlOk = isBuy ? (px >= g_trades[i].lvl75) : (px <= g_trades[i].lvl75);
+            double rrTarget = risk0 * g_cfg.beRR;
+            bool rrOk  = isBuy ? ((px - entry) >= rrTarget) : ((entry - px) >= rrTarget);
+            bool lvlOk = isBuy ? (px >= g_trades[i].priceBE) : (px <= g_trades[i].priceBE);
             if(rrOk && lvlOk)
             {
                double be = LR_NormalizePrice(symbol, entry);
@@ -805,16 +806,17 @@ void LR_ManageTrades()
          }
       }
 
-      //--- TP beyond 100%: move SL to 25% level once 100% is reached
-      bool tpBeyond = isBuy ? (g_trades[i].lvlTp > g_trades[i].lvl100 + point / 2.0)
-                            : (g_trades[i].lvlTp < g_trades[i].lvl100 - point / 2.0);
+      //--- TP beyond the trigger level: move SL to the protective level
+      bool tpBeyond = isBuy ? (g_trades[i].lvlTp > g_trades[i].priceTrigger + point / 2.0)
+                            : (g_trades[i].lvlTp < g_trades[i].priceTrigger - point / 2.0);
       if(!g_trades[i].tp2Done && tpBeyond)
       {
-         bool reached = isBuy ? (px >= g_trades[i].lvl100) : (px <= g_trades[i].lvl100);
+         bool reached = isBuy ? (px >= g_trades[i].priceTrigger)
+                              : (px <= g_trades[i].priceTrigger);
          if(reached)
          {
-            double target = isBuy ? MathMax(g_trades[i].lvl25, entry)
-                                  : MathMin(g_trades[i].lvl25, entry);
+            double target = isBuy ? MathMax(g_trades[i].priceTrail, entry)
+                                  : MathMin(g_trades[i].priceTrail, entry);
             target = LR_NormalizePrice(symbol, target);
             bool better = isBuy ? (target > sl) : (target < sl || sl <= 0.0);
             if(better && MathAbs(px - target) > minMove)
@@ -1079,10 +1081,10 @@ bool LR_ReconcilePositions()
       t.sl     = PositionGetDouble(POSITION_SL);
       t.tp     = PositionGetDouble(POSITION_TP);
       t.opened = (datetime)PositionGetInteger(POSITION_TIME);
-      t.lvl25  = 0.0;
-      t.lvl75  = 0.0;
-      t.lvl100 = 0.0;
-      t.lvlTp  = 0.0;
+      t.priceTrail   = 0.0;
+      t.priceBE      = 0.0;
+      t.priceTrigger = 0.0;
+      t.lvlTp        = 0.0;
       t.beDone = false;
       t.tp2Done = false;
 
@@ -1098,11 +1100,11 @@ bool LR_ReconcilePositions()
       }
       if(best >= 0)
       {
-         t.key    = g_ranges[best].key;
-         t.lvl25  = g_ranges[best].lv.lvl25;
-         t.lvl75  = g_ranges[best].lv.lvl75;
-         t.lvl100 = g_ranges[best].lv.lvl100;
-         t.lvlTp  = g_ranges[best].lv.lvl100;
+         t.key          = g_ranges[best].key;
+         t.priceTrail   = LR_PriceAt(g_ranges[best].lv, g_cfg.trailLevelPct);
+         t.priceBE      = LR_PriceAt(g_ranges[best].lv, g_cfg.beLevelPct);
+         t.priceTrigger = LR_PriceAt(g_ranges[best].lv, g_cfg.trailTriggerPct);
+         t.lvlTp        = t.priceTrigger;   // unknown: keep the protective move off
       }
       LR_TradeAdd(t);
       added = true;
