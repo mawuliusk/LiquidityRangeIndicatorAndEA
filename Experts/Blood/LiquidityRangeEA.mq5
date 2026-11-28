@@ -162,10 +162,21 @@ int OnInit()
    LRSettings s;
    BuildSettings(s);
 
+   //--- environment checks: these are the three classic reasons nothing trades
+   if(!TerminalInfoInteger(TERMINAL_TRADE_ALLOWED))
+      Print("[LiquidityRange] WARNING: AutoTrading is OFF in the terminal toolbar");
+   if(!MQLInfoInteger(MQL_TRADE_ALLOWED))
+      Print("[LiquidityRange] WARNING: 'Allow Algo Trading' is OFF in this EA's properties");
+   if(!AccountInfoInteger(ACCOUNT_TRADE_ALLOWED))
+      Print("[LiquidityRange] WARNING: trading is disabled for this account");
+
    if(!LR_EngineInit(s, InpSymbols, InpTradeTimeframes))
       return INIT_FAILED;
 
    LR_PanelInit();
+
+   LR_Log(StringFormat("trading %s (the panel toggle overrides InpTradeEnabled)",
+                       g_cfg.tradeEnabled ? "ENABLED" : "DISABLED"));
 
    EventSetTimer(1);
 

@@ -1041,6 +1041,17 @@ bool LR_EngineInit(const LRSettings &cfg, const string symbolsStr, const string 
    LR_MetaLoad();
    LR_TradesLoad();
 
+   //--- data availability: a pair with too few bars is skipped silently at run time
+   int guard = g_cfg.maxConf + g_cfg.maxGap + 20;
+   for(int i = 0; i < g_pairCount; i++)
+   {
+      int bars = Bars(g_pairs[i].symbol, g_pairs[i].tf);
+      if(bars < guard)
+         LR_Log(StringFormat("WARNING: %s %s has only %d bars (need %d) - pair skipped. "
+                             "Check that the broker offers this timeframe.",
+                             g_pairs[i].symbol, g_pairs[i].tfStr, bars, guard));
+   }
+
    //--- one-time backfill of ranges (no entries here)
    for(int i = 0; i < g_pairCount; i++)
    {
