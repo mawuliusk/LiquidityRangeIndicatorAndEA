@@ -18,6 +18,14 @@ Status: `[ ]` todo · `[~]` in progress · `[x]` done
       indicator uses `#include <Blood/LiquidityRange/UITogglePanel.mqh>`. Verified with a clean
       MetaEditor compile (0 errors, 0 warnings). A stale nested repo at `Include/Blood/.git`
       (1 commit, tracking `CustomFunctions.mqh` + `Enums.mqh`) was moved out to a backup, not deleted.
+- [x] **A1a. Expert Advisor v1.** `Experts/Blood/LiquidityRangeEA.mq5` built on
+      `LRCommon.mqh`, `LRAnalyzer.mqh`, `LRTrade.mqh`, `LREngine.mqh`. Implements the rules in
+      `docs/EA_STRATEGY.md`: backfilled ranges, live-only entry POIs, grab/violation split,
+      level system, entry band, spread-aware stops, 1.5 RR floor, 2%/4% sizing, break-even and
+      25% protective stop, timeframe priority, direction lock, hedging/netting detection,
+      3-attempt retirement, persisted state. Compiles clean.
+- [ ] **A1b. Indicators still standalone.** `LiquidityRange.mq5` keeps its own detector copies;
+      it has not yet been migrated onto `LRAnalyzer.mqh`.
 
 ---
 

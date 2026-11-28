@@ -29,16 +29,23 @@ MQL5/
   .gitignore
   README.md
   REFINEMENTS.md                     <- open work, one item at a time
+  docs/
+    EA_STRATEGY.md                   <- the trading rule set
   Include/
     Blood/
       LiquidityRange/
+        LRCommon.mqh                 <- types, levels, timeframes
+        LRAnalyzer.mqh               <- POI, confirmation, borders, grab, violation
+        LRTrade.mqh                  <- sizing, orders, stops
+        LREngine.mqh                 <- tracker, entries, management, persistence, drawing
         UIPanelTypes.mqh
         UIToggleButton.mqh
         UIActionButton.mqh
         UIPersist.mqh
         UITogglePanel.mqh
   Experts/
-    Blood/                           <- LiquidityRangeEA.mq5 (pending)
+    Blood/
+      LiquidityRangeEA.mq5           <- Expert Advisor shell
   Indicators/
     Blood/
       LiquidityRange.mq5

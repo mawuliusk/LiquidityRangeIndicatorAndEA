@@ -1,6 +1,6 @@
 # LiquidityRange EA — Strategy Contract
 
-Status: **draft 0.2** · working agreement for the implementation · not yet frozen
+Status: **v1.0 implemented** · rules frozen · implementation map in §12
 Companion document to `REFINEMENTS.md` (code-level backlog).
 
 ---
@@ -25,7 +25,7 @@ discretionary use. Both are thin shells over `Include/Blood/LiquidityRange/`.
 | --- | --- |
 | **Range POI** | the wick candle that starts a range; its extremes anchor the level system |
 | **Entry POI** | a *new* wick+confirmation that forms after the range has grabbed liquidity; defines entry and SL |
-| **Grab** | a candle trading beyond the range POI (below `poiLow` for a buy, above `poiHigh` for a sell). Arms the range. |
+| **Grab** | a candle trading beyond the range POI (below `poiLow` for a buy, above `poiHigh` for a sell). Arms the range. A **wick is enough**; a close beyond also qualifies. |
 | **Violation** | a candle **closing** beyond the far border (above the top for a buy, below the bottom for a sell) on the range's own timeframe. Kills the range. |
 | **Armed** | the range has grabbed liquidity and is eligible for entries |
 | **Window** | `formBars` candles after the grab bar, during which entries are allowed |
@@ -33,7 +33,8 @@ discretionary use. Both are thin shells over `Include/Blood/LiquidityRange/`.
 
 Wick vs close matters and is deliberately asymmetric:
 
-- a **wick** beyond the POI arms the range (grab);
+- a **wick** beyond the POI arms the range (grab) — a close beyond also qualifies, since a close
+  beyond implies the extreme was traded;
 - a **close** beyond the far border kills it (violation).
 
 ---
@@ -174,8 +175,8 @@ Consequences:
 - No retroactive entries on historical POIs.
 - Strategy Tester behaves identically: "live" is the tester's forward bar processing.
 
-Backfill depth: one-time sweep, `InpBackfillBars` (proposed 2000, as the indicator uses).
-**Open item — see §12.**
+Backfill depth: one-time sweep, `InpBackfillBars` = 2000 (decided), the same depth the
+indicator uses.
 
 ---
 
@@ -189,52 +190,63 @@ Backfill depth: one-time sweep, `InpBackfillBars` (proposed 2000, as the indicat
 
 ---
 
-## 11. Draft inputs
+## 11. Inputs
 
 ```
-InpSymbols                 "Volatility 10 Index,..."     // traded instruments
-InpTradeTimeframes         "M2,M3,M5"                    // analysed, entered, managed
-InpBackfillBars            2000
+InpSymbols                  "Volatility 10 Index,..."   // traded instruments
+InpTradeTimeframes          "M2,M3,M5"                  // analysed, entered, managed
+InpBackfillBars             2000
 
-InpMinWickRatio            0.05
-InpMinRange                0.0
-InpMaxGapCandles           5
-InpMinConfirmationCandles  9
-InpMaxConfirmationCandles  13
-InpFilterOverlaps          true
-InpOverlapCandles          3
+InpMinWickRatio             0.05
+InpMinRangePoints           0.0
+InpMaxGapCandles            5
+InpMinConfirmationCandles   9
+InpMaxConfirmationCandles   13
 
-InpTPPercent               90.0
-InpMinRR                   1.5
-InpSLBufferPoints          0
-InpMaxAttemptsPerRange     3
+InpTPPercent                90.0
+InpMinRR                    1.5
+InpSLBufferPoints           0.0
 
-InpRiskPercent             2.0
-InpMaxRealizedRiskPercent  4.0
-InpRiskBasis               BALANCE | EQUITY
-InpMagic                   20261116
+InpRiskPercent              2.0
+InpMaxRealizedRiskPercent   4.0
+InpRiskOnBalance            true     // false = equity
+InpMagic                    20261116
+InpMaxAttemptsPerRange      3
 
-InpTradeEnabled            true    // master switch (also a UI toggle)
-InpDrawRanges              true
-InpSendAlerts              true
+InpTradeEnabled             true     // master switch (UI toggle overrides)
+InpDrawRanges               true     // UI toggle
+InpSendAlerts               true     // UI toggle
 ```
 
 ---
 
-## 12. Open items
+## 12. Implementation map
 
-1. **Backfill depth** — `InpBackfillBars` (2000) vs a calendar-day lookback per timeframe.
-   Explanation sent; user to review and decide.
-2. Rules review pass by the user before implementation begins.
+| Rule | Location |
+| --- | --- |
+| Level system | `LRCommon.mqh` — `LRLevels`, `LR_BuildLevels`, `LR_PriceAt` |
+| Range POI, confirmation, borders | `LRAnalyzer.mqh` |
+| Grab / violation semantics | `LREngine.mqh` — `LR_EvalRange` |
+| Entry POI live detection | `LREngine.mqh` — `LR_FindEntryPOI` |
+| Entry band, RR, spread-aware SL | `LREngine.mqh` — `LR_TryEntry` |
+| Sizing, risk cap, stop level | `LRTrade.mqh` |
+| Break-even and 25% stop | `LREngine.mqh` — `LR_ManageTrades` |
+| Attempts, failures, retirement | `LR_HandleClosed`, `LR_EvalRange` |
+| Persistence | `LR_EA_META.csv`, `LR_EA_TRADES.csv` |
+| Shell / inputs | `Experts/Blood/LiquidityRangeEA.mq5` |
+
+Notes:
+
+- The indicator has **not** been migrated to these modules yet: it still carries its own copies of
+  the detector. Both must stay behaviourally identical until A1 is finished.
+- Drawing covers the EA's own chart symbol only; other traded symbols are not drawn.
+- Retired ranges are dropped from memory and from the chart; their metadata stays on disk.
 
 ---
 
-## 13. Code changes required
+## 13. Open items
 
-- Extract the detector into `Include/Blood/LiquidityRange/LRAnalyzer.mqh` (A1).
-- Separate **grab** from **violation** and scan violations from the confirmation bar (fixes B4).
-- Arrow marks the **grab** bar, not the first generic break.
-- New live state machine (`LRRangeTracker.mqh`), distinct from the indicator's history sweep.
-- New trading module (`LRTrading.mqh`), EA-only.
-- Per-instance object prefix so the indicator and EA can coexist on one chart (A3).
-- Keep `#property indicator_*` strictly in the indicator shell.
+1. Migrate the indicator onto `LRAnalyzer.mqh` so there is a single detector (A1, C3).
+2. Strategy Tester validation: single-symbol and multi-symbol runs, worthiness of the 1.5 RR floor
+   with the 90% target.
+3. Prune the metadata file (it grows for the life of the account).

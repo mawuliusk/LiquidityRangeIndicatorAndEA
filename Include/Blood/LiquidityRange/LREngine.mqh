@@ -1,0 +1,1128 @@
+//+------------------------------------------------------------------+
+//| LREngine.mqh                                                     |
+//| Range tracker, entry pipeline, trade management, persistence     |
+//| and drawing for the LiquidityRange Expert Advisor.                |
+//+------------------------------------------------------------------+
+#ifndef LR_ENGINE_MQH
+#define LR_ENGINE_MQH
+
+#include "LRCommon.mqh"
+#include "LRAnalyzer.mqh"
+#include "LRTrade.mqh"
+#include "UITogglePanel.mqh"
+
+//+------------------------------------------------------------------+
+//| Globals                                                          |
+//+------------------------------------------------------------------+
+LRSettings  g_cfg;
+LRRange     g_ranges[];
+int         g_rangeCount = 0;
+LRTrade     g_trades[];
+int         g_tradeCount = 0;
+
+string      g_symbols[];
+int         g_symbolCount = 0;
+string      g_tfs[];
+int         g_tfCount = 0;
+
+struct LRPair
+{
+   string          symbol;
+   string          tfStr;
+   ENUM_TIMEFRAMES tf;
+   datetime        lastBarOpen;
+   datetime        lastProcessed;
+};
+
+LRPair      g_pairs[];
+int         g_pairCount = 0;
+bool        g_drawDirty = false;
+
+struct LRMeta
+{
+   string key;
+   int    attempts;
+   int    failures;
+   bool   retired;
+   bool   won;
+};
+
+LRMeta      g_meta[];
+int         g_metaCount = 0;
+
+const string LR_META_FILE  = "LR_EA_META.csv";
+const string LR_TRADE_FILE = "LR_EA_TRADES.csv";
+
+CTogglePanel g_panel;
+bool g_panelReady = false;
+int  g_btnTrade = -1;
+int  g_btnDraw = -1;
+int  g_btnAlerts = -1;
+
+//+------------------------------------------------------------------+
+//| Small lookups                                                    |
+//+------------------------------------------------------------------+
+int LR_FindRange(const string key)
+{
+   for(int i = 0; i < g_rangeCount; i++)
+      if(g_ranges[i].key == key)
+         return i;
+   return -1;
+}
+
+void LR_AddRange(LRRange &r)
+{
+   ArrayResize(g_ranges, g_rangeCount + 1);
+   g_ranges[g_rangeCount] = r;
+   g_rangeCount++;
+}
+
+int LR_TradeFind(const ulong ticket)
+{
+   for(int i = 0; i < g_tradeCount; i++)
+      if(g_trades[i].ticket == ticket)
+         return i;
+   return -1;
+}
+
+void LR_TradeAdd(LRTrade &t)
+{
+   if(LR_TradeFind(t.ticket) >= 0)
+      return;
+   ArrayResize(g_trades, g_tradeCount + 1);
+   g_trades[g_tradeCount] = t;
+   g_tradeCount++;
+}
+
+void LR_TradeRemove(const int idx)
+{
+   if(idx < 0 || idx >= g_tradeCount)
+      return;
+   for(int i = idx; i < g_tradeCount - 1; i++)
+      g_trades[i] = g_trades[i + 1];
+   g_tradeCount--;
+   ArrayResize(g_trades, g_tradeCount);
+}
+
+//+------------------------------------------------------------------+
+//| Range metadata (attempts / failures / retirement)                |
+//+------------------------------------------------------------------+
+int LR_MetaFind(const string key)
+{
+   for(int i = 0; i < g_metaCount; i++)
+      if(g_meta[i].key == key)
+         return i;
+   return -1;
+}
+
+void LR_MetaStore(const LRRange &r)
+{
+   int i = LR_MetaFind(r.key);
+   if(i < 0)
+   {
+      i = g_metaCount;
+      ArrayResize(g_meta, g_metaCount + 1);
+      g_metaCount++;
+   }
+   g_meta[i].key      = r.key;
+   g_meta[i].attempts = r.attempts;
+   g_meta[i].failures = r.failures;
+   g_meta[i].retired  = r.retired;
+   g_meta[i].won      = r.won;
+}
+
+void LR_ApplyMeta(LRRange &r)
+{
+   int i = LR_MetaFind(r.key);
+   if(i < 0)
+      return;
+   r.attempts = g_meta[i].attempts;
+   r.failures = g_meta[i].failures;
+   r.retired  = g_meta[i].retired;
+   r.won      = g_meta[i].won;
+}
+
+void LR_MetaLoad()
+{
+   g_metaCount = 0;
+   ArrayResize(g_meta, 0);
+
+   int h = FileOpen(LR_META_FILE, FILE_READ | FILE_TXT | FILE_ANSI);
+   if(h == INVALID_HANDLE)
+      return;
+
+   while(!FileIsEnding(h))
+   {
+      string line = FileReadString(h);
+      if(line == "")
+         continue;
+      string f[];
+      if(StringSplit(line, ';', f) < 5)
+         continue;
+
+      int n = g_metaCount;
+      ArrayResize(g_meta, n + 1);
+      g_meta[n].key      = f[0];
+      g_meta[n].attempts = (int)StringToInteger(f[1]);
+      g_meta[n].failures = (int)StringToInteger(f[2]);
+      g_meta[n].retired  = (f[3] == "1");
+      g_meta[n].won      = (f[4] == "1");
+      g_metaCount++;
+   }
+   FileClose(h);
+}
+
+void LR_MetaSave()
+{
+   int h = FileOpen(LR_META_FILE, FILE_WRITE | FILE_TXT | FILE_ANSI);
+   if(h == INVALID_HANDLE)
+   {
+      LR_Log("cannot write metadata file");
+      return;
+   }
+   for(int i = 0; i < g_metaCount; i++)
+   {
+      FileWrite(h, StringFormat("%s;%d;%d;%d;%d",
+                g_meta[i].key, g_meta[i].attempts, g_meta[i].failures,
+                g_meta[i].retired ? 1 : 0, g_meta[i].won ? 1 : 0));
+   }
+   FileClose(h);
+}
+
+//+------------------------------------------------------------------+
+//| Open trade records (survive restarts)                            |
+//+------------------------------------------------------------------+
+void LR_TradesSave()
+{
+   int h = FileOpen(LR_TRADE_FILE, FILE_WRITE | FILE_TXT | FILE_ANSI);
+   if(h == INVALID_HANDLE)
+      return;
+
+   for(int i = 0; i < g_tradeCount; i++)
+   {
+      FileWrite(h, StringFormat("%I64u;%s;%s;%d;%.8f;%.8f;%.8f;%.8f;%.8f;%.8f;%.8f;%I64d;%d;%d",
+                g_trades[i].ticket, g_trades[i].key, g_trades[i].symbol,
+                g_trades[i].isBuy ? 1 : 0, g_trades[i].entry, g_trades[i].sl,
+                g_trades[i].tp, g_trades[i].lvl25, g_trades[i].lvl75,
+                g_trades[i].lvl100, g_trades[i].lvlTp,
+                (long)g_trades[i].opened, g_trades[i].beDone ? 1 : 0,
+                g_trades[i].tp2Done ? 1 : 0));
+   }
+   FileClose(h);
+}
+
+void LR_TradesLoad()
+{
+   g_tradeCount = 0;
+   ArrayResize(g_trades, 0);
+
+   int h = FileOpen(LR_TRADE_FILE, FILE_READ | FILE_TXT | FILE_ANSI);
+   if(h == INVALID_HANDLE)
+      return;
+
+   while(!FileIsEnding(h))
+   {
+      string line = FileReadString(h);
+      if(line == "")
+         continue;
+      string f[];
+      if(StringSplit(line, ';', f) < 14)
+         continue;
+
+      LRTrade t;
+      t.ticket = (ulong)StringToInteger(f[0]);
+      t.key     = f[1];
+      t.symbol  = f[2];
+      t.isBuy   = (f[3] == "1");
+      t.entry   = StringToDouble(f[4]);
+      t.sl      = StringToDouble(f[5]);
+      t.tp      = StringToDouble(f[6]);
+      t.lvl25   = StringToDouble(f[7]);
+      t.lvl75   = StringToDouble(f[8]);
+      t.lvl100  = StringToDouble(f[9]);
+      t.lvlTp   = StringToDouble(f[10]);
+      t.opened  = (datetime)StringToInteger(f[11]);
+      t.beDone  = (f[12] == "1");
+      t.tp2Done = (f[13] == "1");
+      LR_TradeAdd(t);
+   }
+   FileClose(h);
+}
+
+//+------------------------------------------------------------------+
+//| Trade result of a closed position                                |
+//+------------------------------------------------------------------+
+double LR_PositionProfit(const ulong positionTicket)
+{
+   double sum = 0.0;
+   if(!HistorySelectByPosition(positionTicket))
+      return 0.0;
+
+   int deals = HistoryDealsTotal();
+   for(int i = 0; i < deals; i++)
+   {
+      ulong d = HistoryDealGetTicket(i);
+      if(d == 0)
+         continue;
+      long entry = HistoryDealGetInteger(d, DEAL_ENTRY);
+      if(entry != DEAL_ENTRY_OUT && entry != DEAL_ENTRY_OUT_BY)
+         continue;
+      sum += HistoryDealGetDouble(d, DEAL_PROFIT);
+      sum += HistoryDealGetDouble(d, DEAL_SWAP);
+      sum += HistoryDealGetDouble(d, DEAL_COMMISSION);
+   }
+   return sum;
+}
+
+//+------------------------------------------------------------------+
+//| Exit price of a closed position (0 when unknown)                 |
+//+------------------------------------------------------------------+
+double LR_PositionOutPrice(const ulong positionTicket)
+{
+   if(!HistorySelectByPosition(positionTicket))
+      return 0.0;
+
+   int deals = HistoryDealsTotal();
+   for(int i = 0; i < deals; i++)
+   {
+      ulong d = HistoryDealGetTicket(i);
+      if(d == 0)
+         continue;
+      long entry = HistoryDealGetInteger(d, DEAL_ENTRY);
+      if(entry != DEAL_ENTRY_OUT && entry != DEAL_ENTRY_OUT_BY)
+         continue;
+      return HistoryDealGetDouble(d, DEAL_PRICE);
+   }
+   return 0.0;
+}
+
+//+------------------------------------------------------------------+
+//| Is there an EA position in this symbol/direction?                |
+//+------------------------------------------------------------------+
+bool LR_PositionExists(const string symbol, const bool isBuy, const bool lockWholeSymbol)
+{
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      ulong tk = PositionGetTicket(i);
+      if(tk == 0 || !PositionSelectByTicket(tk))
+         continue;
+      if(PositionGetString(POSITION_SYMBOL) != symbol)
+         continue;
+      if(PositionGetInteger(POSITION_MAGIC) != g_cfg.magic)
+         continue;
+      if(lockWholeSymbol)
+         return true;
+      bool posBuy = (PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY);
+      if(posBuy == isBuy)
+         return true;
+   }
+   return false;
+}
+
+//+------------------------------------------------------------------+
+//| Advance one range using new bars only                            |
+//+------------------------------------------------------------------+
+void LR_EvalRange(LRRange &r, const MqlRates &data[])
+{
+   if(r.retired || ArraySize(data) < 3)
+      return;
+
+   int ci = LR_IndexByTime(data, r.confirmTime);
+   if(ci <= 0)
+      return;
+
+   int newest = 1;
+   int oldest;
+   if(r.lastEval == 0)
+      oldest = ci - 1;
+   else
+   {
+      int idx = LR_IndexByTime(data, r.lastEval);
+      oldest = (idx > 1 ? idx - 1 : newest);
+   }
+
+   if(oldest > ci - 1)
+      oldest = ci - 1;
+   if(oldest < newest)
+      return;
+
+   for(int j = oldest; j >= newest; j--)
+   {
+      if(j <= ci)
+         continue;
+
+      // window already closed: nothing further can matter
+      if(r.grabbed && r.windowEnd > 0 && data[j].time >= r.windowEnd)
+      {
+         r.retired = true;
+         r.lastEval = data[newest].time;
+         return;
+      }
+
+      // liquidity grab (a wick is enough, at least minConf bars after confirm)
+      if(!r.grabbed && (ci - j) >= g_cfg.minConf)
+      {
+         bool grab = r.isBuy ? (data[j].low < r.poiLow) : (data[j].high > r.poiHigh);
+         if(grab)
+         {
+            r.grabbed  = true;
+            r.grabTime = data[j].time;
+
+            int poiIdx = LR_IndexByTime(data, r.poiTime);
+            r.formBars = (poiIdx > j ? poiIdx - j : 1);
+            if(r.formBars < 1)
+               r.formBars = 1;
+            r.windowEnd = r.grabTime + (datetime)(r.formBars * PeriodSeconds(r.tf));
+         }
+      }
+
+      // violation: a close beyond the far border
+      bool viol = r.isBuy ? (data[j].close > r.top) : (data[j].close < r.bottom);
+      if(viol)
+      {
+         r.violated      = true;
+         r.violationTime = data[j].time;
+         r.retired       = true;
+         r.lastEval      = data[newest].time;
+         return;
+      }
+   }
+
+   r.lastEval = data[newest].time;
+
+   if(r.grabbed && !r.retired && r.windowEnd > 0 && TimeCurrent() >= r.windowEnd)
+      r.retired = true;
+
+   if(r.attempts >= g_cfg.maxAttempts)
+      r.retired = true;
+}
+
+//+------------------------------------------------------------------+
+//| Fresh entry POI confirmed on the just closed bar                 |
+//+------------------------------------------------------------------+
+bool LR_FindEntryPOI(const LRRange &r, const MqlRates &data[],
+                     double &poiHigh, double &poiLow, datetime &poiTime)
+{
+   int n = ArraySize(data);
+   int maxW = MathMin(g_cfg.maxGap + 2, n - 1);
+
+   for(int w = 2; w <= maxW; w++)
+   {
+      if(!LR_HasWick(w, g_cfg.minWickRatio, 0.0, data))
+         continue;
+
+      double ph = 0.0, pl = 0.0;
+      int ci = LR_FindConfirmation(w, g_cfg.maxGap, r.isBuy, ph, pl, data);
+      if(ci != 1)
+         continue;
+
+      if(r.grabTime > 0 && data[w].time <= r.grabTime)
+         continue;
+
+      poiHigh = ph;
+      poiLow  = pl;
+      poiTime = data[w].time;
+      return true;
+   }
+   return false;
+}
+
+//+------------------------------------------------------------------+
+//| Entry pipeline for one symbol/timeframe                          |
+//+------------------------------------------------------------------+
+bool LR_TryEntry(const string symbol, const string tfStr, const MqlRates &data[])
+{
+   if(!g_cfg.tradeEnabled)
+      return false;
+
+   bool lockWhole = (AccountInfoInteger(ACCOUNT_MARGIN_MODE) != ACCOUNT_MARGIN_MODE_RETAIL_HEDGING);
+
+   int best = -1;
+   for(int k = 0; k < g_rangeCount; k++)
+   {
+      if(g_ranges[k].symbol != symbol || g_ranges[k].tfStr != tfStr)
+         continue;
+      if(!g_ranges[k].grabbed || g_ranges[k].retired || g_ranges[k].won)
+         continue;
+      if(g_ranges[k].attempts >= g_cfg.maxAttempts)
+         continue;
+      if(g_ranges[k].windowEnd > 0 && TimeCurrent() >= g_ranges[k].windowEnd)
+      {
+         g_ranges[k].retired = true;
+         continue;
+      }
+      if(LR_PositionExists(symbol, g_ranges[k].isBuy, lockWhole))
+         continue;
+      if(best < 0 || g_ranges[k].grabTime > g_ranges[best].grabTime)
+         best = k;
+   }
+   if(best < 0)
+      return false;
+
+   LRRange r = g_ranges[best];
+
+   double ph = 0.0, pl = 0.0;
+   datetime poiTime = 0;
+   if(!LR_FindEntryPOI(r, data, ph, pl, poiTime))
+      return false;
+
+   bool isBuy = r.isBuy;
+   double entry = isBuy ? SymbolInfoDouble(symbol, SYMBOL_ASK)
+                        : SymbolInfoDouble(symbol, SYMBOL_BID);
+   if(entry <= 0.0)
+      return false;
+
+   // entry band: -25% .. 50% (price terms, mirrored for sells)
+   if(isBuy)
+   {
+      if(entry < r.lv.neg25 || entry >= r.lv.lvl50)
+         return false;
+   }
+   else
+   {
+      if(entry > r.lv.neg25 || entry <= r.lv.lvl50)
+         return false;
+   }
+
+   // stop beyond the entry POI, spread aware
+   double point  = SymbolInfoDouble(symbol, SYMBOL_POINT);
+   double buffer = g_cfg.slBufferPoints * point;
+   double spread = LR_SpreadPrice(symbol);
+   double sl = isBuy ? (pl - buffer - spread) : (ph + buffer + spread);
+   sl = LR_ApplyStopLevel(symbol, isBuy, entry, sl);
+
+   double risk = isBuy ? (entry - sl) : (sl - entry);
+   if(risk <= 0.0)
+      return false;
+
+   double tp = LR_NormalizePrice(symbol, LR_PriceAt(r.lv, g_cfg.tpPct));
+   double reward = isBuy ? (tp - entry) : (entry - tp);
+   if(reward <= 0.0)
+      return false;
+   if(reward / risk < g_cfg.minRR)
+      return false;
+
+   // sizing
+   double basis = g_cfg.riskBasisBalance ? AccountInfoDouble(ACCOUNT_BALANCE)
+                                         : AccountInfoDouble(ACCOUNT_EQUITY);
+   if(basis <= 0.0)
+      return false;
+
+   double riskMoney = basis * g_cfg.riskPct / 100.0;
+   double maxMoney  = basis * g_cfg.maxRiskPct / 100.0;
+
+   double lots = LR_CalcLots(symbol, riskMoney, risk);
+   if(lots <= 0.0)
+      return false;
+
+   double realRisk = LR_MoneyRisk(symbol, lots, risk);
+   if(realRisk > maxMoney)
+   {
+      LR_Log(StringFormat("%s %s skipped: realized risk %.2f > cap %.2f",
+                          symbol, tfStr, realRisk, maxMoney));
+      return false;
+   }
+
+   string comment = StringFormat("LR %s %s", tfStr, isBuy ? "B" : "S");
+   ulong ticket = 0;
+   if(!LR_OpenMarket(symbol, isBuy, lots, sl, tp, comment, ticket))
+      return false;
+
+   LRTrade t;
+   t.ticket = ticket;
+   t.key    = r.key;
+   t.symbol = symbol;
+   t.isBuy  = isBuy;
+   t.entry  = PositionSelectByTicket(ticket) ? PositionGetDouble(POSITION_PRICE_OPEN) : entry;
+   t.sl     = sl;
+   t.tp     = tp;
+   t.lvl25  = r.lv.lvl25;
+   t.lvl75  = r.lv.lvl75;
+   t.lvl100 = r.lv.lvl100;
+   t.lvlTp  = tp;
+   t.opened = TimeCurrent();
+   t.beDone = false;
+   t.tp2Done = false;
+   LR_TradeAdd(t);
+
+   r.attempts++;
+   g_ranges[best].attempts = r.attempts;
+   LR_MetaStore(g_ranges[best]);
+   LR_MetaSave();
+   LR_TradesSave();
+
+   LR_Log(StringFormat("%s %s %s entry=%s sl=%s tp=%s lots=%.2f rr=%.2f",
+                       symbol, tfStr, isBuy ? "BUY" : "SELL",
+                       DoubleToString(t.entry, _Digits), DoubleToString(sl, _Digits),
+                       DoubleToString(tp, _Digits), lots, reward / risk));
+
+   if(g_cfg.alerts)
+      SendNotification(StringFormat("%s %s %s @ %s  SL %s  TP %s",
+                       symbol, tfStr, isBuy ? "BUY" : "SELL",
+                       DoubleToString(t.entry, _Digits),
+                       DoubleToString(sl, _Digits),
+                       DoubleToString(tp, _Digits)));
+   return true;
+}
+
+//+------------------------------------------------------------------+
+//| Refresh one symbol/timeframe pair                                |
+//+------------------------------------------------------------------+
+void LR_RefreshPair(const int pairIdx)
+{
+   if(pairIdx < 0 || pairIdx >= g_pairCount)
+      return;
+
+   string symbol = g_pairs[pairIdx].symbol;
+   ENUM_TIMEFRAMES tf = g_pairs[pairIdx].tf;
+   string tfStr = g_pairs[pairIdx].tfStr;
+
+   int bars = Bars(symbol, tf);
+   int need = MathMin(g_cfg.backfillBars, bars);
+   int guard = g_cfg.maxConf + g_cfg.maxGap + 20;
+   if(need < guard)
+      return;
+
+   MqlRates data[];
+   if(CopyRates(symbol, tf, 0, need, data) < need)
+      return;
+   ArraySetAsSeries(data, true);
+
+   bool full = (g_pairs[pairIdx].lastProcessed == 0);
+
+   if(!full)
+   {
+      int idx = iBarShift(symbol, tf, g_pairs[pairIdx].lastProcessed, false);
+      if(idx <= 0)
+         return;
+   }
+
+   double minRange = g_cfg.minRangePoints * SymbolInfoDouble(symbol, SYMBOL_POINT);
+
+   //--- detect ranges. Backfill scans all history; live scans only the
+   //--- bars that can still be confirmed by the newest candles.
+   int detFrom = full ? (need - 2) : (g_cfg.maxGap + 2);
+   if(detFrom > need - 2)
+      detFrom = need - 2;
+
+   for(int i = detFrom; i >= 2; i--)
+   {
+      if(!LR_HasWick(i, g_cfg.minWickRatio, minRange, data))
+         continue;
+
+      for(int d = 0; d < 2; d++)
+      {
+         bool isBuy = (d == LR_DIR_BUY);
+         double ph = 0.0, pl = 0.0;
+         int ci = LR_FindConfirmation(i, g_cfg.maxGap, isBuy, ph, pl, data);
+         if(ci < 0)
+            continue;
+         if(!LR_ValidatePOI(i, ci, g_cfg.minConf, isBuy, pl, ph, data))
+            continue;
+
+         double top = 0.0, bottom = 0.0;
+         LR_CalcBorders(i, ci, g_cfg.maxConf, isBuy, ph, pl, top, bottom, data);
+         if(top <= bottom)
+            continue;
+
+         string key = LR_MakeKey(symbol, tfStr, data[i].time, isBuy);
+         if(LR_FindRange(key) >= 0)
+            continue;
+
+         LRRange r;
+         r.key         = key;
+         r.symbol      = symbol;
+         r.tfStr       = tfStr;
+         r.tf          = tf;
+         r.isBuy       = isBuy;
+         r.poiTime     = data[i].time;
+         r.confirmTime = data[ci].time;
+         r.poiHigh     = ph;
+         r.poiLow      = pl;
+         r.top         = top;
+         r.bottom      = bottom;
+         LR_BuildLevels(isBuy, top, bottom, r.lv);
+
+         r.grabbed      = false;
+         r.violated     = false;
+         r.retired      = false;
+         r.won          = false;
+         r.grabTime     = 0;
+         r.windowEnd    = 0;
+         r.violationTime = 0;
+         r.lastEval     = 0;
+         r.formBars     = 0;
+         r.attempts     = 0;
+         r.failures     = 0;
+
+         LR_ApplyMeta(r);
+         LR_EvalRange(r, data);
+
+         if(!r.retired)
+            LR_AddRange(r);
+         else
+            LR_MetaStore(r);
+      }
+   }
+
+   //--- advance tracked ranges of this pair
+   for(int k = 0; k < g_rangeCount; k++)
+   {
+      if(g_ranges[k].symbol != symbol || g_ranges[k].tfStr != tfStr)
+         continue;
+      LR_EvalRange(g_ranges[k], data);
+      LR_MetaStore(g_ranges[k]);
+   }
+
+   //--- drop retired ranges of this pair (their metadata is persisted)
+   for(int k = g_rangeCount - 1; k >= 0; k--)
+   {
+      if(g_ranges[k].symbol != symbol || g_ranges[k].tfStr != tfStr)
+         continue;
+      if(!g_ranges[k].retired)
+         continue;
+      for(int m = k; m < g_rangeCount - 1; m++)
+         g_ranges[m] = g_ranges[m + 1];
+      g_rangeCount--;
+      ArrayResize(g_ranges, g_rangeCount);
+   }
+
+   //--- live entries only (never from the initial backfill)
+   if(!full)
+   {
+      LR_TryEntry(symbol, tfStr, data);
+      g_drawDirty = true;
+   }
+
+   g_pairs[pairIdx].lastProcessed = data[1].time;
+}
+
+//+------------------------------------------------------------------+
+//| Trade management (break-even, protective stop)                   |
+//+------------------------------------------------------------------+
+void LR_HandleClosed(const int idx)
+{
+   ulong ticket = g_trades[idx].ticket;
+   string key   = g_trades[idx].key;
+   string sym   = g_trades[idx].symbol;
+   bool   isBuy = g_trades[idx].isBuy;
+
+   double profit = LR_PositionProfit(ticket);
+   double outPx  = LR_PositionOutPrice(ticket);
+
+   // a break-even exit is not a failure
+   bool beExit = false;
+   if(g_trades[idx].beDone && outPx > 0.0)
+   {
+      double point = SymbolInfoDouble(sym, SYMBOL_POINT);
+      if(MathAbs(outPx - g_trades[idx].entry) <= 2.0 * point)
+         beExit = true;
+   }
+
+   int ri = LR_FindRange(key);
+   if(ri >= 0)
+   {
+      if(beExit)
+      {
+         // attempt consumed, but not counted as a failure
+      }
+      else if(profit > 0.0)
+      {
+         g_ranges[ri].won     = true;
+         g_ranges[ri].retired = true;
+      }
+      else
+      {
+         g_ranges[ri].failures++;
+         if(g_ranges[ri].failures >= g_cfg.maxAttempts)
+            g_ranges[ri].retired = true;
+      }
+      LR_MetaStore(g_ranges[ri]);
+   }
+
+   LR_MetaSave();
+   LR_TradeRemove(idx);
+   LR_TradesSave();
+   g_drawDirty = true;
+}
+
+void LR_ManageTrades()
+{
+   for(int i = g_tradeCount - 1; i >= 0; i--)
+   {
+      ulong ticket = g_trades[i].ticket;
+      if(ticket == 0)
+         continue;
+
+      if(!PositionSelectByTicket(ticket))
+      {
+         LR_HandleClosed(i);
+         continue;
+      }
+
+      if(g_trades[i].lvl75 <= 0.0)
+         continue;   // levels unknown (reconciled position): leave untouched
+
+      string symbol = g_trades[i].symbol;
+      bool   isBuy  = g_trades[i].isBuy;
+      double entry  = PositionGetDouble(POSITION_PRICE_OPEN);
+      double sl     = PositionGetDouble(POSITION_SL);
+      double tp     = PositionGetDouble(POSITION_TP);
+      double px     = isBuy ? SymbolInfoDouble(symbol, SYMBOL_BID)
+                            : SymbolInfoDouble(symbol, SYMBOL_ASK);
+      if(px <= 0.0)
+         continue;
+
+      double point   = SymbolInfoDouble(symbol, SYMBOL_POINT);
+      double minMove = 10.0 * point;
+
+      //--- break-even: 75% of the range AND at least 1:1
+      if(!g_trades[i].beDone)
+      {
+         double risk0 = isBuy ? (entry - g_trades[i].sl) : (g_trades[i].sl - entry);
+         if(risk0 > 0.0)
+         {
+            bool rrOk  = isBuy ? ((px - entry) >= risk0) : ((entry - px) >= risk0);
+            bool lvlOk = isBuy ? (px >= g_trades[i].lvl75) : (px <= g_trades[i].lvl75);
+            if(rrOk && lvlOk)
+            {
+               double be = LR_NormalizePrice(symbol, entry);
+               bool better = isBuy ? (sl < be) : (sl > be || sl <= 0.0);
+               if(better && MathAbs(px - be) > minMove)
+               {
+                  if(LR_ModifyStops(ticket, be, tp))
+                  {
+                     g_trades[i].beDone = true;
+                     LR_TradesSave();
+                  }
+               }
+            }
+         }
+      }
+
+      //--- TP beyond 100%: move SL to 25% level once 100% is reached
+      bool tpBeyond = isBuy ? (g_trades[i].lvlTp > g_trades[i].lvl100 + point / 2.0)
+                            : (g_trades[i].lvlTp < g_trades[i].lvl100 - point / 2.0);
+      if(!g_trades[i].tp2Done && tpBeyond)
+      {
+         bool reached = isBuy ? (px >= g_trades[i].lvl100) : (px <= g_trades[i].lvl100);
+         if(reached)
+         {
+            double target = isBuy ? MathMax(g_trades[i].lvl25, entry)
+                                  : MathMin(g_trades[i].lvl25, entry);
+            target = LR_NormalizePrice(symbol, target);
+            bool better = isBuy ? (target > sl) : (target < sl || sl <= 0.0);
+            if(better && MathAbs(px - target) > minMove)
+            {
+               if(LR_ModifyStops(ticket, target, tp))
+               {
+                  g_trades[i].tp2Done = true;
+                  LR_TradesSave();
+               }
+            }
+            else
+               g_trades[i].tp2Done = true;
+         }
+      }
+   }
+}
+
+//+------------------------------------------------------------------+
+//| Drawing (chart symbol only)                                      |
+//+------------------------------------------------------------------+
+void LR_DrawRanges()
+{
+   string prefix = "LREA_" + _Symbol + "_";
+
+   if(!g_cfg.draw)
+   {
+      ObjectsDeleteAll(0, prefix);
+      ChartRedraw();
+      return;
+   }
+
+   ObjectsDeleteAll(0, prefix);
+
+   int idx = 0;
+   for(int i = 0; i < g_rangeCount; i++)
+   {
+      LRRange r = g_ranges[i];
+      if(r.symbol != _Symbol)
+         continue;
+      if(r.retired)
+         continue;
+
+      datetime endT = TimeCurrent();
+      if(r.retired)
+      {
+         if(r.violationTime > 0)
+            endT = r.violationTime;
+         else if(r.windowEnd > 0 && r.windowEnd < endT)
+            endT = r.windowEnd;
+      }
+      if(endT <= r.poiTime)
+         endT = r.poiTime + PeriodSeconds(r.tf);
+
+      string name = prefix + IntegerToString(idx) + "_" + r.tfStr + (r.isBuy ? "B" : "S");
+      idx++;
+
+      color c = r.isBuy ? clrDodgerBlue : clrCrimson;
+      if(!r.grabbed)
+         c = r.isBuy ? clrLightSteelBlue : clrMistyRose;
+
+      if(ObjectCreate(0, name, OBJ_RECTANGLE, 0, r.poiTime, r.top, endT, r.bottom))
+      {
+         ObjectSetInteger(0, name, OBJPROP_COLOR, c);
+         ObjectSetInteger(0, name, OBJPROP_STYLE, r.grabbed ? STYLE_SOLID : STYLE_DOT);
+         ObjectSetInteger(0, name, OBJPROP_WIDTH, 1);
+         ObjectSetInteger(0, name, OBJPROP_FILL, false);
+         ObjectSetInteger(0, name, OBJPROP_BACK, true);
+         ObjectSetInteger(0, name, OBJPROP_SELECTABLE, false);
+         ObjectSetInteger(0, name, OBJPROP_HIDDEN, true);
+      }
+   }
+   ChartRedraw();
+}
+
+//+------------------------------------------------------------------+
+//| UI panel                                                         |
+//+------------------------------------------------------------------+
+void LR_SyncPanel()
+{
+   if(!g_panelReady)
+      return;
+   g_cfg.tradeEnabled = g_panel.GetState(g_btnTrade);
+   g_cfg.draw         = g_panel.GetState(g_btnDraw);
+   g_cfg.alerts       = g_panel.GetState(g_btnAlerts);
+}
+
+bool LR_PanelInit()
+{
+   if(!g_panel.Create("LREA_CTRL", 10, 20, UI_PANEL_WIDTH, "LIQUIDITY RANGE EA", false))
+   {
+      LR_Log("panel creation failed");
+      return false;
+   }
+
+   g_btnTrade  = g_panel.AddToggle("trade",  "Trading",      g_cfg.tradeEnabled);
+   g_btnDraw   = g_panel.AddToggle("draw",   "Draw Ranges",  g_cfg.draw);
+   g_btnAlerts = g_panel.AddToggle("alerts", "Send Alerts",  g_cfg.alerts);
+
+   g_panel.EnablePersistence("LiquidityRangeEA");
+   g_panel.LoadStates();
+   g_panelReady = true;
+   LR_SyncPanel();
+   ChartRedraw();
+   return true;
+}
+
+//+------------------------------------------------------------------+
+//| Per-tick engine step                                             |
+//+------------------------------------------------------------------+
+void LR_EngineTick()
+{
+   for(int i = 0; i < g_pairCount; i++)
+   {
+      datetime barOpen = iTime(g_pairs[i].symbol, g_pairs[i].tf, 0);
+      if(barOpen == 0)
+         continue;
+      if(barOpen == g_pairs[i].lastBarOpen)
+         continue;
+
+      g_pairs[i].lastBarOpen = barOpen;
+      LR_RefreshPair(i);
+   }
+
+   LR_ReconcilePositions();
+   LR_ManageTrades();
+
+   if(g_drawDirty)
+   {
+      g_drawDirty = false;
+      LR_DrawRanges();
+   }
+}
+
+//+------------------------------------------------------------------+
+//| Initialisation                                                   |
+//+------------------------------------------------------------------+
+bool LR_EngineInit(const LRSettings &cfg, const string symbolsStr, const string tfsStr)
+{
+   g_cfg     = cfg;
+   g_lrMagic = cfg.magic;
+   g_trade.SetExpertMagicNumber(cfg.magic);
+
+   LR_SplitCSV(symbolsStr, g_symbols);
+   g_symbolCount = ArraySize(g_symbols);
+   if(g_symbolCount == 0)
+   {
+      LR_Log("no symbols configured");
+      return false;
+   }
+
+   //--- timeframes, de-duplicated and sorted ascending by duration
+   string raw[];
+   LR_SplitCSV(tfsStr, raw);
+   ArrayResize(g_tfs, 0);
+   int rawCount = ArraySize(raw);
+   for(int i = 0; i < rawCount; i++)
+   {
+      ENUM_TIMEFRAMES tf = GetPeriodValue(raw[i]);
+      if(tf == PERIOD_CURRENT)
+      {
+         LR_Log("unknown timeframe: " + raw[i]);
+         continue;
+      }
+
+      bool dup = false;
+      for(int j = 0; j < g_tfCount; j++)
+         if(g_tfs[j] == raw[i])
+            dup = true;
+      if(dup)
+         continue;
+
+      ArrayResize(g_tfs, g_tfCount + 1);
+      g_tfs[g_tfCount] = raw[i];
+      g_tfCount++;
+   }
+
+   if(g_tfCount == 0)
+   {
+      LR_Log("no valid timeframes configured");
+      return false;
+   }
+
+   for(int i = 1; i < g_tfCount; i++)
+   {
+      string cur = g_tfs[i];
+      int j = i - 1;
+      while(j >= 0 && PeriodSeconds(GetPeriodValue(g_tfs[j])) > PeriodSeconds(GetPeriodValue(cur)))
+      {
+         g_tfs[j + 1] = g_tfs[j];
+         j--;
+      }
+      g_tfs[j + 1] = cur;
+   }
+
+   //--- pairs
+   g_pairCount = 0;
+   ArrayResize(g_pairs, 0);
+   for(int s = 0; s < g_symbolCount; s++)
+   {
+      if(!SymbolSelect(g_symbols[s], true))
+      {
+         LR_Log("cannot select symbol: " + g_symbols[s]);
+         continue;
+      }
+      for(int t = 0; t < g_tfCount; t++)
+      {
+         ArrayResize(g_pairs, g_pairCount + 1);
+         g_pairs[g_pairCount].symbol        = g_symbols[s];
+         g_pairs[g_pairCount].tfStr         = g_tfs[t];
+         g_pairs[g_pairCount].tf            = GetPeriodValue(g_tfs[t]);
+         g_pairs[g_pairCount].lastBarOpen   = 0;
+         g_pairs[g_pairCount].lastProcessed = 0;
+         g_pairCount++;
+      }
+   }
+   if(g_pairCount == 0)
+   {
+      LR_Log("no valid symbols/timeframes");
+      return false;
+   }
+
+   LR_MetaLoad();
+   LR_TradesLoad();
+
+   //--- one-time backfill of ranges (no entries here)
+   for(int i = 0; i < g_pairCount; i++)
+   {
+      g_pairs[i].lastBarOpen = iTime(g_pairs[i].symbol, g_pairs[i].tf, 0);
+      LR_RefreshPair(i);
+   }
+
+   LR_ReconcilePositions();
+
+   LR_Log(StringFormat("initialised: %d symbols x %d timeframes, %d ranges tracked",
+                       g_symbolCount, g_tfCount, g_rangeCount));
+   g_drawDirty = true;
+   return true;
+}
+
+//+------------------------------------------------------------------+
+//| Adopt positions that exist before this EA run                    |
+//+------------------------------------------------------------------+
+bool LR_ReconcilePositions()
+{
+   bool added = false;
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0 || !PositionSelectByTicket(ticket))
+         continue;
+      if(PositionGetInteger(POSITION_MAGIC) != g_cfg.magic)
+         continue;
+      if(LR_TradeFind(ticket) >= 0)
+         continue;
+
+      LRTrade t;
+      t.ticket = ticket;
+      t.key    = "";
+      t.symbol = PositionGetString(POSITION_SYMBOL);
+      t.isBuy  = (PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY);
+      t.entry  = PositionGetDouble(POSITION_PRICE_OPEN);
+      t.sl     = PositionGetDouble(POSITION_SL);
+      t.tp     = PositionGetDouble(POSITION_TP);
+      t.opened = (datetime)PositionGetInteger(POSITION_TIME);
+      t.lvl25  = 0.0;
+      t.lvl75  = 0.0;
+      t.lvl100 = 0.0;
+      t.lvlTp  = 0.0;
+      t.beDone = false;
+      t.tp2Done = false;
+
+      int best = -1;
+      for(int k = 0; k < g_rangeCount; k++)
+      {
+         if(g_ranges[k].symbol != t.symbol || g_ranges[k].isBuy != t.isBuy)
+            continue;
+         if(g_ranges[k].grabTime > t.opened)
+            continue;
+         if(best < 0 || g_ranges[k].grabTime > g_ranges[best].grabTime)
+            best = k;
+      }
+      if(best >= 0)
+      {
+         t.key    = g_ranges[best].key;
+         t.lvl25  = g_ranges[best].lv.lvl25;
+         t.lvl75  = g_ranges[best].lv.lvl75;
+         t.lvl100 = g_ranges[best].lv.lvl100;
+         t.lvlTp  = g_ranges[best].lv.lvl100;
+      }
+      LR_TradeAdd(t);
+      added = true;
+   }
+   if(added)
+      LR_TradesSave();
+   return added;
+}
+
+//+------------------------------------------------------------------+
+//| Shutdown                                                         |
+//+------------------------------------------------------------------+
+void LR_EngineDeinit()
+{
+   LR_MetaSave();
+   LR_TradesSave();
+
+   if(g_panelReady)
+   {
+      g_panel.SaveStates();
+      g_panel.Destroy();
+      g_panelReady = false;
+   }
+   ObjectsDeleteAll(0, "LREA_" + _Symbol + "_");
+   ChartRedraw();
+}
+
+#endif // LR_ENGINE_MQH
