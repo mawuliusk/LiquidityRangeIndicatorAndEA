@@ -99,8 +99,16 @@ A violation kills the **range**, never the **open position**.
 3. **Direction lock free** — no live position in that direction on that symbol.
 4. **Entry band** — buy: `level(−25) ≤ entry < level(50)`; sell: `level(50) < entry ≤ level(−25)`.
    This is the whole rule. The SL is **not** constrained by the band and may sit below −25%.
-5. **SL** — just beyond the entry POI: `entryPOI.low − buffer` (buy) / `entryPOI.high + buffer`
-   (sell), then widened to the broker's `SYMBOL_TRADE_STOPS_LEVEL` minimum. Widen only, never narrow.
+5. **SL** — just beyond the entry POI, in trigger-price terms:
+
+   | Direction | Stop price | Why |
+   | --- | --- | --- |
+   | Buy | `entryPOI.low − buffer` | stop triggers on Bid, which is the same series as the POI low; the entry at Ask already carries one spread |
+   | Sell | `entryPOI.high + buffer + spread` | stop triggers on Ask; the spread aligns the trigger with the Bid POI high |
+
+   Then widened to the broker's `SYMBOL_TRADE_STOPS_LEVEL` minimum, measured from the entry
+   price. That is a **floor on the distance**, not an addition to the padding: if the stop is
+   already far enough away, it changes nothing. Widen only, never narrow.
 6. **RR filter** — using the *final* SL, after widening:
    `(TP − entry)/(entry − SL) ≥ InpMinRR` (1.5). If it fails, **skip — no TP extension, no re-entry
    attempt consumed**.

@@ -484,11 +484,16 @@ bool LR_TryEntry(const string symbol, const string tfStr, const MqlRates &data[]
          return false;
    }
 
-   // stop beyond the entry POI, spread aware
+   // stop beyond the entry POI.
+   // A sell stop triggers on Ask while the POI high is a Bid level, so the
+   // spread must be added there to keep the trigger aligned with the chart.
+   // A buy stop already triggers on Bid, where the POI low lives, and the
+   // entry at Ask already carries one spread of risk.
    double point  = SymbolInfoDouble(symbol, SYMBOL_POINT);
    double buffer = g_cfg.slBufferPoints * point;
    double spread = LR_SpreadPrice(symbol);
-   double sl = isBuy ? (pl - buffer - spread) : (ph + buffer + spread);
+   double pad    = buffer + (isBuy ? 0.0 : spread);
+   double sl     = isBuy ? (pl - pad) : (ph + pad);
    sl = LR_ApplyStopLevel(symbol, isBuy, entry, sl);
 
    double risk = isBuy ? (entry - sl) : (sl - entry);
