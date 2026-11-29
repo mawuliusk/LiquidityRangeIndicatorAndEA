@@ -148,8 +148,9 @@ void LR_FilterOverlaps(LRRange &ranges[], int &count, const bool isBuy, const in
 
 //+------------------------------------------------------------------+
 //| One range: rectangle, grab arrow, timeframe label                |
+//| Returns true when the rectangle object was created.              |
 //+------------------------------------------------------------------+
-void LR_DrawOne(const LRRange &r, const int idx, const string type, const LRDrawStyle &st)
+bool LR_DrawOne(const LRRange &r, const int idx, const string type, const LRDrawStyle &st)
 {
    int rs = PeriodSeconds(r.tf);
    int cs = PeriodSeconds(st.chartTF);
@@ -174,13 +175,15 @@ void LR_DrawOne(const LRRange &r, const int idx, const string type, const LRDraw
    if(endT <= r.poiTime)
       endT = r.poiTime + rs;
 
+   bool created = false;
    if(ObjectCreate(0, name, OBJ_RECTANGLE, 0, r.poiTime, r.top, endT, r.bottom))
    {
+      created = true;
       ObjectSetInteger(0, name, OBJPROP_COLOR, c);
       ObjectSetInteger(0, name, OBJPROP_STYLE, r.grabbed ? STYLE_DASHDOT : STYLE_DOT);
-      ObjectSetInteger(0, name, OBJPROP_WIDTH, 1);
+      ObjectSetInteger(0, name, OBJPROP_WIDTH, r.grabbed ? 2 : 1);
       ObjectSetInteger(0, name, OBJPROP_FILL, false);
-      ObjectSetInteger(0, name, OBJPROP_BACK, true);
+      ObjectSetInteger(0, name, OBJPROP_BACK, r.grabbed ? false : true);
       ObjectSetInteger(0, name, OBJPROP_SELECTABLE, false);
       ObjectSetInteger(0, name, OBJPROP_SELECTED, false);
       ObjectSetInteger(0, name, OBJPROP_HIDDEN, true);
@@ -222,6 +225,8 @@ void LR_DrawOne(const LRRange &r, const int idx, const string type, const LRDraw
          ObjectSetInteger(0, labelName, OBJPROP_SELECTABLE, false);
       }
    }
+
+   return created;
 }
 
 #endif // LR_DRAW_MQH

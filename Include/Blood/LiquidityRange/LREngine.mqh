@@ -33,6 +33,7 @@ struct LRPair
    ENUM_TIMEFRAMES tf;
    datetime        lastBarOpen;
    datetime        lastProcessed;
+   bool            tradeable;      // false = display only (chart symbol/timeframe)
 };
 
 LRPair      g_pairs[];
@@ -739,7 +740,8 @@ void LR_RefreshPair(const int pairIdx)
    //--- live entries only (never from the initial backfill)
    if(!full)
    {
-      LR_TryEntry(symbol, tfStr, data);
+      if(g_pairs[pairIdx].tradeable)
+         LR_TryEntry(symbol, tfStr, data);
       g_drawDirty = true;
    }
 
@@ -904,6 +906,7 @@ void LR_DrawRanges()
 
    LRRange buys[], sells[];
    int nb = 0, ns = 0;
+   int drawn = 0;
 
    for(int i = 0; i < g_rangeCount; i++)
    {
@@ -947,9 +950,15 @@ void LR_DrawRanges()
    st.labels    = true;
 
    for(int i = 0; i < nb; i++)
-      LR_DrawOne(buys[i], i, "Buy", st);
+      if(LR_DrawOne(buys[i], i, "Buy", st))
+         drawn++;
    for(int i = 0; i < ns; i++)
-      LR_DrawOne(sells[i], i, "Sell", st);
+      if(LR_DrawOne(sells[i], i, "Sell", st))
+         drawn++;
+
+   if(g_cfg.verbose || drawn == 0)
+      LR_Log(StringFormat("draw %s %s: %d ranges for this symbol (%d buy, %d sell), %d objects created",
+                          _Symbol, GetPeriodCode(_Period), nb + ns, nb, ns, drawn));
 
    ChartRedraw();
 }
@@ -1095,8 +1104,31 @@ bool LR_EngineInit(const LRSettings &cfg, const string symbolsStr, const string 
          g_pairs[g_pairCount].tf            = GetPeriodValue(g_tfs[t]);
          g_pairs[g_pairCount].lastBarOpen   = 0;
          g_pairs[g_pairCount].lastProcessed = 0;
+         g_pairs[g_pairCount].tradeable     = true;
          g_pairCount++;
       }
+   }
+
+   //--- the chart's own symbol/timeframe is always tracked for display, so the
+   //--- chart shows ranges even when it is not part of the traded list
+   bool chartPairFound = false;
+   string chartTfStr = GetPeriodCode(_Period);
+   for(int i = 0; i < g_pairCount; i++)
+      if(g_pairs[i].symbol == _Symbol && g_pairs[i].tfStr == chartTfStr)
+         chartPairFound = true;
+
+   if(!chartPairFound)
+   {
+      ArrayResize(g_pairs, g_pairCount + 1);
+      g_pairs[g_pairCount].symbol        = _Symbol;
+      g_pairs[g_pairCount].tfStr         = chartTfStr;
+      g_pairs[g_pairCount].tf            = _Period;
+      g_pairs[g_pairCount].lastBarOpen   = 0;
+      g_pairs[g_pairCount].lastProcessed = 0;
+      g_pairs[g_pairCount].tradeable     = false;
+      g_pairCount++;
+      LR_Log(StringFormat("chart %s %s is not in the traded list - tracked for display only",
+                          _Symbol, chartTfStr));
    }
    if(g_pairCount == 0)
    {

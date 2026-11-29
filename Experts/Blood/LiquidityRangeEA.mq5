@@ -208,6 +208,12 @@ int OnInit()
 
    LR_Log(StringFormat("trading %s (the panel toggle overrides InpTradeEnabled)",
                        g_cfg.tradeEnabled ? "ENABLED" : "DISABLED"));
+   LR_Log(StringFormat("drawing %s, pending %s, overlap filter %s",
+                       g_cfg.draw ? "ENABLED" : "DISABLED",
+                       g_cfg.showPending ? "on" : "off",
+                       g_cfg.filterOverlaps ? "on" : "off"));
+
+   LR_DrawRanges();
 
    //--- the tester drives ticks itself; a 1s timer there only slows the run
    if(!LR_IsTester())
