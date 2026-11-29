@@ -673,19 +673,33 @@ void LR_RefreshPair(const int pairIdx)
    ArraySetAsSeries(data, true);
 
    bool full = (g_pairs[pairIdx].lastProcessed == 0);
+   int  lastIdx = 0;
 
    if(!full)
    {
-      int idx = iBarShift(symbol, tf, g_pairs[pairIdx].lastProcessed, false);
-      if(idx <= 0)
+      lastIdx = iBarShift(symbol, tf, g_pairs[pairIdx].lastProcessed, false);
+      if(lastIdx <= 0)
          return;
    }
 
    double minRange = g_cfg.minRangePoints * SymbolInfoDouble(symbol, SYMBOL_POINT);
 
-   //--- detect ranges. Backfill scans all history; live scans only the
-   //--- bars that can still be confirmed by the newest candles.
-   int detFrom = full ? (need - 2) : (g_cfg.maxGap + 2);
+   //--- detect ranges. The backfill scans all history; the live pass scans
+   //--- only the bars that have just become eligible.
+   //
+   //   LR_ValidatePOI needs `minConf` bars AFTER the confirmation, so a range
+   //   becomes valid only once its confirmation is at least minConf bars old.
+   //   At that moment the POI sits at index (minConf + gap) with gap <= maxGap+1,
+   //   so the live window must reach minConf + maxGap + 1, not maxGap + 2.
+   int detFrom;
+   if(full)
+      detFrom = need - 2;
+   else
+   {
+      int base    = g_cfg.minConf + g_cfg.maxGap + 2;
+      int catchUp = lastIdx + g_cfg.minConf + g_cfg.maxGap + 2;
+      detFrom = (catchUp > base ? catchUp : base);
+   }
    if(detFrom > need - 2)
       detFrom = need - 2;
 
@@ -743,7 +757,13 @@ void LR_RefreshPair(const int pairIdx)
          LR_EvalRange(r, data);
 
          if(!r.retired)
+         {
             LR_AddRange(r);
+            if(!full && g_cfg.verbose)
+               LR_Log(StringFormat("new range %s %s %s POI %s", symbol, tfStr,
+                                   isBuy ? "BUY" : "SELL",
+                                   TimeToString(r.poiTime, TIME_DATE|TIME_MINUTES)));
+         }
          else
             LR_MetaStore(r);
       }
