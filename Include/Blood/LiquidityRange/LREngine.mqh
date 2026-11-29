@@ -451,7 +451,10 @@ bool LR_TryEntry(const string symbol, const string tfStr, const MqlRates &data[]
 
    bool lockWhole = (AccountInfoInteger(ACCOUNT_MARGIN_MODE) != ACCOUNT_MARGIN_MODE_RETAIL_HEDGING);
 
-   int best = -1;
+   //--- every armed range with an open window and attempts left is a candidate,
+   //--- evaluated newest-first. Only one order is placed per bar.
+   int cand[];
+   int nc = 0;
    for(int k = 0; k < g_rangeCount; k++)
    {
       if(g_ranges[k].symbol != symbol || g_ranges[k].tfStr != tfStr)
@@ -467,116 +470,141 @@ bool LR_TryEntry(const string symbol, const string tfStr, const MqlRates &data[]
       }
       if(LR_PositionExists(symbol, g_ranges[k].isBuy, lockWhole))
          continue;
-      if(best < 0 || g_ranges[k].grabTime > g_ranges[best].grabTime)
-         best = k;
+
+      ArrayResize(cand, nc + 1);
+      cand[nc] = k;
+      nc++;
    }
-   if(best < 0)
-      return false;
 
-   LRRange r = g_ranges[best];
-
-   double ph = 0.0, pl = 0.0;
-   datetime poiTime = 0;
-   if(!LR_FindEntryPOI(r, data, ph, pl, poiTime))
-      return false;
-
-   int    dg    = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
-   bool   isBuy = r.isBuy;
-   double entry = isBuy ? SymbolInfoDouble(symbol, SYMBOL_ASK)
-                        : SymbolInfoDouble(symbol, SYMBOL_BID);
-   if(entry <= 0.0)
-      return false;
-
-   if(g_cfg.verbose)
-      LR_Log(StringFormat("%s %s %s candidate: entry=%s band=[%s .. %s] "
-                          "POI low/high=%s/%s grab=%s",
-                          symbol, tfStr, isBuy ? "BUY" : "SELL",
-                          DoubleToString(entry, dg),
-                          DoubleToString(r.lv.neg25, dg),
-                          DoubleToString(r.lv.lvl50, dg),
-                          DoubleToString(pl, dg), DoubleToString(ph, dg),
-                          TimeToString(r.grabTime, TIME_DATE|TIME_MINUTES)));
-
-   // entry band: -25% .. 50% (price terms, mirrored for sells)
-   if(isBuy)
+   if(nc == 0)
    {
-      if(entry < r.lv.neg25 || entry >= r.lv.lvl50)
-      {
-         if(g_cfg.verbose)
-            LR_Log("   rejected: entry outside the band");
-         return false;
-      }
+      if(g_cfg.verbose)
+         LR_Log(StringFormat("%s %s: no tradeable range on this bar", symbol, tfStr));
+      return false;
    }
-   else
+
+   for(int i = 0; i < nc - 1; i++)
    {
-      if(entry > r.lv.neg25 || entry <= r.lv.lvl50)
+      for(int j = i + 1; j < nc; j++)
       {
-         if(g_cfg.verbose)
-            LR_Log("   rejected: entry outside the band");
-         return false;
+         if(g_ranges[cand[j]].grabTime > g_ranges[cand[i]].grabTime)
+         {
+            int t = cand[i];
+            cand[i] = cand[j];
+            cand[j] = t;
+         }
       }
    }
 
-   // stop beyond the entry POI.
-   // A sell stop triggers on Ask while the POI high is a Bid level, so the
-   // spread must be added there to keep the trigger aligned with the chart.
-   // A buy stop already triggers on Bid, where the POI low lives, and the
-   // entry at Ask already carries one spread of risk.
-   double point  = SymbolInfoDouble(symbol, SYMBOL_POINT);
-   double buffer = g_cfg.slBufferPoints * point;
-   double spread = LR_SpreadPrice(symbol);
-   double pad    = buffer + (isBuy ? 0.0 : spread);
-   double sl     = isBuy ? (pl - pad) : (ph + pad);
-   sl = LR_ApplyStopLevel(symbol, isBuy, entry, sl);
+   string reason = "";
+   int    dg = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
 
-   double risk = isBuy ? (entry - sl) : (sl - entry);
-   if(risk <= 0.0)
-      return false;
-
-   double tp = LR_NormalizePrice(symbol, LR_PriceAt(r.lv, g_cfg.tpPct));
-   double reward = isBuy ? (tp - entry) : (entry - tp);
-   if(reward <= 0.0)
+   for(int c = 0; c < nc; c++)
    {
+      int ri = cand[c];
+      LRRange r = g_ranges[ri];
+
+      double ph = 0.0, pl = 0.0;
+      datetime poiTime = 0;
+      if(!LR_FindEntryPOI(r, data, ph, pl, poiTime))
+      {
+         reason = "no fresh entry POI";
+         continue;
+      }
+
+      bool   isBuy = r.isBuy;
+      double entry = isBuy ? SymbolInfoDouble(symbol, SYMBOL_ASK)
+                           : SymbolInfoDouble(symbol, SYMBOL_BID);
+      if(entry <= 0.0)
+      {
+         reason = "no market price";
+         continue;
+      }
+
       if(g_cfg.verbose)
-         LR_Log("   rejected: TP is behind the entry");
-      return false;
-   }
-   if(reward / risk < g_cfg.minRR)
-   {
-      if(g_cfg.verbose)
-         LR_Log(StringFormat("   rejected: RR %.2f < %.2f (entry=%s sl=%s tp=%s risk=%s reward=%s)",
-                             reward / risk, g_cfg.minRR,
-                             DoubleToString(entry, dg), DoubleToString(sl, dg),
-                             DoubleToString(tp, dg), DoubleToString(risk, dg),
-                             DoubleToString(reward, dg)));
-      return false;
-   }
+         LR_Log(StringFormat("%s %s %s candidate: entry=%s band=[%s .. %s] "
+                             "POI low/high=%s/%s grab=%s",
+                             symbol, tfStr, isBuy ? "BUY" : "SELL",
+                             DoubleToString(entry, dg),
+                             DoubleToString(r.lv.neg25, dg),
+                             DoubleToString(r.lv.lvl50, dg),
+                             DoubleToString(pl, dg), DoubleToString(ph, dg),
+                             TimeToString(r.grabTime, TIME_DATE|TIME_MINUTES)));
 
-   // sizing
-   double basis = g_cfg.riskBasisBalance ? AccountInfoDouble(ACCOUNT_BALANCE)
-                                         : AccountInfoDouble(ACCOUNT_EQUITY);
-   if(basis <= 0.0)
-      return false;
+      // entry band: -25% .. 50% (price terms, mirrored for sells)
+      bool outside = isBuy ? (entry < r.lv.neg25 || entry >= r.lv.lvl50)
+                           : (entry > r.lv.neg25 || entry <= r.lv.lvl50);
+      if(outside)
+      {
+         reason = "entry outside the band";
+         continue;
+      }
 
-   double riskMoney = basis * g_cfg.riskPct / 100.0;
-   double maxMoney  = basis * g_cfg.maxRiskPct / 100.0;
+      // stop beyond the entry POI.
+      // A sell stop triggers on Ask while the POI high is a Bid level, so the
+      // spread must be added there to keep the trigger aligned with the chart.
+      // A buy stop already triggers on Bid, where the POI low lives, and the
+      // entry at Ask already carries one spread of risk.
+      double point  = SymbolInfoDouble(symbol, SYMBOL_POINT);
+      double buffer = g_cfg.slBufferPoints * point;
+      double spread = LR_SpreadPrice(symbol);
+      double pad    = buffer + (isBuy ? 0.0 : spread);
+      double sl     = isBuy ? (pl - pad) : (ph + pad);
+      sl = LR_ApplyStopLevel(symbol, isBuy, entry, sl);
 
-   double lots = LR_CalcLots(symbol, riskMoney, risk);
-   if(lots <= 0.0)
-      return false;
+      double risk = isBuy ? (entry - sl) : (sl - entry);
+      if(risk <= 0.0)
+      {
+         reason = "invalid stop distance";
+         continue;
+      }
 
-   double realRisk = LR_MoneyRisk(symbol, lots, risk);
-   if(realRisk > maxMoney)
-   {
-      LR_Log(StringFormat("%s %s skipped: realized risk %.2f > cap %.2f",
-                          symbol, tfStr, realRisk, maxMoney));
-      return false;
-   }
+      double tp = LR_NormalizePrice(symbol, LR_PriceAt(r.lv, g_cfg.tpPct));
+      double reward = isBuy ? (tp - entry) : (entry - tp);
+      if(reward <= 0.0)
+      {
+         reason = "TP is behind the entry";
+         continue;
+      }
+      if(reward / risk < g_cfg.minRR)
+      {
+         reason = StringFormat("RR %.2f < %.2f", reward / risk, g_cfg.minRR);
+         continue;
+      }
 
-   string comment = StringFormat("LR %s %s", tfStr, isBuy ? "B" : "S");
-   ulong ticket = 0;
-   if(!LR_OpenMarket(symbol, isBuy, lots, sl, tp, comment, ticket))
-      return false;
+      // sizing
+      double basis = g_cfg.riskBasisBalance ? AccountInfoDouble(ACCOUNT_BALANCE)
+                                            : AccountInfoDouble(ACCOUNT_EQUITY);
+      if(basis <= 0.0)
+      {
+         reason = "no account basis";
+         continue;
+      }
+
+      double riskMoney = basis * g_cfg.riskPct / 100.0;
+      double maxMoney  = basis * g_cfg.maxRiskPct / 100.0;
+
+      double lots = LR_CalcLots(symbol, riskMoney, risk);
+      if(lots <= 0.0)
+      {
+         reason = "sizing returned 0 (tick value/size missing?)";
+         continue;
+      }
+
+      double realRisk = LR_MoneyRisk(symbol, lots, risk);
+      if(realRisk > maxMoney)
+      {
+         reason = StringFormat("min lot risk %.2f > cap %.2f", realRisk, maxMoney);
+         continue;
+      }
+
+      string comment = StringFormat("LR %s %s", tfStr, isBuy ? "B" : "S");
+      ulong ticket = 0;
+      if(!LR_OpenMarket(symbol, isBuy, lots, sl, tp, comment, ticket))
+      {
+         reason = StringFormat("order rejected (retcode %u)", g_trade.ResultRetcode());
+         continue;
+      }
 
    LRTrade t;
    t.ticket = ticket;
@@ -595,24 +623,30 @@ bool LR_TryEntry(const string symbol, const string tfStr, const MqlRates &data[]
    t.tp2Done = false;
    LR_TradeAdd(t);
 
-   r.attempts++;
-   g_ranges[best].attempts = r.attempts;
-   LR_MetaStore(g_ranges[best]);
+   g_ranges[ri].attempts++;
+   LR_MetaStore(g_ranges[ri]);
    LR_MetaSave();
    LR_TradesSave();
 
    LR_Log(StringFormat("%s %s %s entry=%s sl=%s tp=%s lots=%.2f rr=%.2f",
                        symbol, tfStr, isBuy ? "BUY" : "SELL",
-                       DoubleToString(t.entry, _Digits), DoubleToString(sl, _Digits),
-                       DoubleToString(tp, _Digits), lots, reward / risk));
+                       DoubleToString(t.entry, dg), DoubleToString(sl, dg),
+                       DoubleToString(tp, dg), lots, reward / risk));
 
    if(g_cfg.alerts)
       SendNotification(StringFormat("%s %s %s @ %s  SL %s  TP %s",
                        symbol, tfStr, isBuy ? "BUY" : "SELL",
-                       DoubleToString(t.entry, _Digits),
-                       DoubleToString(sl, _Digits),
-                       DoubleToString(tp, _Digits)));
+                       DoubleToString(t.entry, dg),
+                       DoubleToString(sl, dg),
+                       DoubleToString(tp, dg)));
    return true;
+   }   // end candidate loop
+
+   if(g_cfg.verbose)
+      LR_Log(StringFormat("%s %s: %d candidate(s), nothing entered (%s)",
+                          symbol, tfStr, nc, reason));
+
+   return false;
 }
 
 //+------------------------------------------------------------------+
@@ -1127,7 +1161,8 @@ bool LR_EngineInit(const LRSettings &cfg, const string symbolsStr, const string 
       g_pairs[g_pairCount].lastProcessed = 0;
       g_pairs[g_pairCount].tradeable     = false;
       g_pairCount++;
-      LR_Log(StringFormat("chart %s %s is not in the traded list - tracked for display only",
+      LR_Log(StringFormat("chart %s %s is not in the traded list - ranges shown, "
+                          "no trades on this chart. Add it to InpSymbols to trade it.",
                           _Symbol, chartTfStr));
    }
    if(g_pairCount == 0)
