@@ -362,7 +362,10 @@ void LR_EvalRange(LRRange &r, const MqlRates &data[])
 
    for(int j = oldest; j >= newest; j--)
    {
-      if(j <= ci)
+      // series order: index 0 is the newest bar, so bars AFTER the
+      // confirmation have a SMALLER index than ci. Anything at or beyond ci
+      // is the confirmation itself or older and must not be evaluated.
+      if(j >= ci)
          continue;
 
       // window already closed: nothing further can matter
@@ -1221,6 +1224,10 @@ bool LR_EngineInit(const LRSettings &cfg, const string symbolsStr, const string 
 
    LR_Log(StringFormat("initialised: %d symbols x %d timeframes, %d ranges tracked (%d armed)",
                        g_symbolCount, g_tfCount, g_rangeCount, armed));
+
+   if(armed == 0)
+      LR_Log("WARNING: no armed ranges after the backfill - no trade is possible "
+             "until a range grabs liquidity");
 
    if(g_cfg.verbose)
    {
