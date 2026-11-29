@@ -9,6 +9,7 @@
 #include "LRCommon.mqh"
 #include "LRAnalyzer.mqh"
 #include "LRTrade.mqh"
+#include "LRDraw.mqh"
 #include "UITogglePanel.mqh"
 
 //+------------------------------------------------------------------+
@@ -879,58 +880,77 @@ void LR_ManageTrades()
 
 //+------------------------------------------------------------------+
 //| Drawing (chart symbol only)                                      |
+//|   same filtering and visual hierarchy as the indicator:          |
+//|     chart timeframe -> full colours                              |
+//|     higher          -> pale colours                              |
+//|     lower           -> neutral grey                              |
 //+------------------------------------------------------------------+
 void LR_DrawRanges()
 {
    string prefix = "LREA_" + _Symbol + "_";
 
+   ObjectsDeleteAll(0, prefix);
+
    if(!g_cfg.draw)
    {
-      ObjectsDeleteAll(0, prefix);
       ChartRedraw();
       return;
    }
 
-   ObjectsDeleteAll(0, prefix);
+   int chartSec = PeriodSeconds(_Period);
+   long cutoff = 0;
+   if(g_cfg.drawHistoryBars > 0)
+      cutoff = (long)TimeCurrent() - (long)g_cfg.drawHistoryBars * chartSec;
 
-   int idx = 0;
+   LRRange buys[], sells[];
+   int nb = 0, ns = 0;
+
    for(int i = 0; i < g_rangeCount; i++)
    {
-      LRRange r = g_ranges[i];
-      if(r.symbol != _Symbol)
+      if(g_ranges[i].symbol != _Symbol)
          continue;
-      if(r.retired)
+      if(g_ranges[i].retired)
+         continue;
+      if(!g_cfg.showPending && !g_ranges[i].grabbed)
+         continue;
+      if(cutoff > 0 && (long)g_ranges[i].poiTime < cutoff)
          continue;
 
-      datetime endT = TimeCurrent();
-      if(r.retired)
+      if(g_ranges[i].isBuy)
       {
-         if(r.violationTime > 0)
-            endT = r.violationTime;
-         else if(r.windowEnd > 0 && r.windowEnd < endT)
-            endT = r.windowEnd;
+         ArrayResize(buys, nb + 1);
+         buys[nb] = g_ranges[i];
+         nb++;
       }
-      if(endT <= r.poiTime)
-         endT = r.poiTime + PeriodSeconds(r.tf);
-
-      string name = prefix + IntegerToString(idx) + "_" + r.tfStr + (r.isBuy ? "B" : "S");
-      idx++;
-
-      color c = r.isBuy ? clrDodgerBlue : clrCrimson;
-      if(!r.grabbed)
-         c = r.isBuy ? clrLightSteelBlue : clrMistyRose;
-
-      if(ObjectCreate(0, name, OBJ_RECTANGLE, 0, r.poiTime, r.top, endT, r.bottom))
+      else
       {
-         ObjectSetInteger(0, name, OBJPROP_COLOR, c);
-         ObjectSetInteger(0, name, OBJPROP_STYLE, r.grabbed ? STYLE_SOLID : STYLE_DOT);
-         ObjectSetInteger(0, name, OBJPROP_WIDTH, 1);
-         ObjectSetInteger(0, name, OBJPROP_FILL, false);
-         ObjectSetInteger(0, name, OBJPROP_BACK, true);
-         ObjectSetInteger(0, name, OBJPROP_SELECTABLE, false);
-         ObjectSetInteger(0, name, OBJPROP_HIDDEN, true);
+         ArrayResize(sells, ns + 1);
+         sells[ns] = g_ranges[i];
+         ns++;
       }
    }
+
+   if(g_cfg.filterOverlaps)
+   {
+      LR_FilterOverlaps(buys, nb, true, g_cfg.overlapCandles);
+      LR_FilterOverlaps(sells, ns, false, g_cfg.overlapCandles);
+   }
+
+   LRDrawStyle st;
+   st.prefix    = prefix;
+   st.chartTF   = _Period;
+   st.buy       = g_cfg.buyColor;
+   st.sell      = g_cfg.sellColor;
+   st.paleBuy   = g_cfg.paleBuyColor;
+   st.paleSell  = g_cfg.paleSellColor;
+   st.ltf       = g_cfg.ltfColor;
+   st.labels    = true;
+
+   for(int i = 0; i < nb; i++)
+      LR_DrawOne(buys[i], i, "Buy", st);
+   for(int i = 0; i < ns; i++)
+      LR_DrawOne(sells[i], i, "Sell", st);
+
    ChartRedraw();
 }
 
@@ -1114,6 +1134,25 @@ bool LR_EngineInit(const LRSettings &cfg, const string symbolsStr, const string 
 
    LR_Log(StringFormat("initialised: %d symbols x %d timeframes, %d ranges tracked (%d armed)",
                        g_symbolCount, g_tfCount, g_rangeCount, armed));
+
+   if(g_cfg.verbose)
+   {
+      for(int p = 0; p < g_pairCount; p++)
+      {
+         int total = 0, live = 0;
+         for(int i = 0; i < g_rangeCount; i++)
+         {
+            if(g_ranges[i].symbol != g_pairs[p].symbol || g_ranges[i].tfStr != g_pairs[p].tfStr)
+               continue;
+            total++;
+            if(g_ranges[i].grabbed && !g_ranges[i].retired)
+               live++;
+         }
+         LR_Log(StringFormat("   %s %s: %d ranges, %d armed",
+                             g_pairs[p].symbol, g_pairs[p].tfStr, total, live));
+      }
+   }
+
    g_drawDirty = true;
    return true;
 }

@@ -156,6 +156,16 @@ struct LRSettings
    bool   tradeEnabled;
    bool   draw;
    bool   alerts;
+   //--- drawing
+   color  buyColor;
+   color  sellColor;
+   color  paleBuyColor;
+   color  paleSellColor;
+   color  ltfColor;
+   bool   showPending;
+   bool   filterOverlaps;
+   int    overlapCandles;
+   int    drawHistoryBars;
 };
 
 //+------------------------------------------------------------------+

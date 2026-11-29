@@ -59,6 +59,20 @@ input double InpTrailTriggerPct = 100.0;             // Protective move: range l
 input double InpTrailLevelPct   = 25.0;              // Protective move: range level used as the new stop (%)
 
 //+------------------------------------------------------------------+
+//| Display                                                          |
+//+------------------------------------------------------------------+
+input group "Display"
+input bool  InpShowPendingRanges = true;             // Draw pending (unconfirmed) ranges
+input bool  InpFilterOverlaps    = true;             // Filter overlapping ranges, keep the strongest
+input int   InpOverlapCandles    = 3;                // Max candle overlap allowed when filtering (0 = strict)
+input int   InpDrawHistoryBars   = 0;                // Draw ranges from the last N bars only (0 = all)
+input color InpBuyRangeColor     = clrDodgerBlue;    // Buy range colour (chart timeframe)
+input color InpSellRangeColor    = clrCrimson;       // Sell range colour (chart timeframe)
+input color InpPaleBuyColor      = clrSkyBlue;       // Buy range colour (higher timeframes)
+input color InpPaleSellColor     = clrLightPink;     // Sell range colour (higher timeframes)
+input color InpLTFOverlayColor   = clrGray;          // Colour for lower timeframes
+
+//+------------------------------------------------------------------+
 //| Behaviour                                                        |
 //+------------------------------------------------------------------+
 input group "Behaviour"
@@ -94,6 +108,16 @@ void BuildSettings(LRSettings &s)
    s.tradeEnabled    = InpTradeEnabled;
    s.draw            = InpDrawRanges;
    s.alerts          = InpSendAlerts;
+
+   s.buyColor        = InpBuyRangeColor;
+   s.sellColor       = InpSellRangeColor;
+   s.paleBuyColor    = InpPaleBuyColor;
+   s.paleSellColor   = InpPaleSellColor;
+   s.ltfColor        = InpLTFOverlayColor;
+   s.showPending     = InpShowPendingRanges;
+   s.filterOverlaps  = InpFilterOverlaps;
+   s.overlapCandles  = InpOverlapCandles;
+   s.drawHistoryBars = InpDrawHistoryBars;
 }
 
 //+------------------------------------------------------------------+
@@ -159,6 +183,11 @@ int OnInit()
    if(InpTrailTriggerPct <= InpBE_LevelPct)
    {
       Print("Warning: TrailTriggerPct <= BE_LevelPct - the protective move may fire before break-even");
+   }
+   if(InpOverlapCandles < 0 || InpDrawHistoryBars < 0)
+   {
+      Print("OverlapCandles and DrawHistoryBars cannot be negative");
+      return INIT_PARAMETERS_INCORRECT;
    }
 
    LRSettings s;
