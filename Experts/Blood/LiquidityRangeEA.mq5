@@ -63,7 +63,7 @@ input double InpTrailLevelPct   = 25.0;              // Protective move: range l
 //| HTF bias                                                         |
 //+------------------------------------------------------------------+
 input group "HTF bias"
-input double InpHTFBiasFromPct = -25.0;              // Bias band floor, trade direction (%; -25 = 25% beyond the origin)
+input double InpHTFBiasFromPct = -60.0;              // Bias band floor, trade direction (%; -60 = 60% beyond the origin)
 input double InpHTFBiasToPct   = 100.0;              // Bias band ceiling, trade direction (%; 100 = far border)
 
 //+------------------------------------------------------------------+

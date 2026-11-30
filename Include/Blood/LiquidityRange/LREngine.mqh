@@ -1380,7 +1380,8 @@ bool LR_EngineInit(const LRSettings &cfg, const string symbolsStr,
    for(int i = 0; i < g_htfCount; i++)
       htfList += (i > 0 ? "," : "") + g_htfs[i];
    LR_Log(htfList == "" ? "HTF bias: disabled"
-                        : "HTF bias: " + htfList + " (-25%..100% of an armed HTF range)");
+                        : StringFormat("HTF bias: %s (%g%%..%g%% of an armed HTF range)",
+                                       htfList, g_cfg.biasFromPct, g_cfg.biasToPct));
 
    int maxEntrySec = 0;
    for(int i = 0; i < g_tfCount; i++)

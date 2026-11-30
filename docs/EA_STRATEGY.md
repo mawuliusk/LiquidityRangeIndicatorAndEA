@@ -143,7 +143,7 @@ buy  : close < PriceAt(From) or close > PriceAt(To)  -> spent
 sell : close > PriceAt(From) or close < PriceAt(To)  -> spent
 ```
 
-The band is `InpHTFBiasFromPct`..`InpHTFBiasToPct` (default −25..100), measured in trade
+The band is `InpHTFBiasFromPct`..`InpHTFBiasToPct` (default −60..100), measured in trade
 direction with `PriceAt()`. A timeframe that appears in *both* the entry and HTF lists keeps the
 entry expiry and logs a warning.
 
@@ -264,7 +264,7 @@ InpBE_LevelPct              75.0     // break-even: range level
 InpTrailTriggerPct          100.0    // protective move: trigger level
 InpTrailLevelPct            25.0     // protective move: new stop level
 
-InpHTFBiasFromPct           -25.0    // bias band floor (trade direction)
+InpHTFBiasFromPct           -60.0    // bias band floor (trade direction)
 InpHTFBiasToPct             100.0    // bias band ceiling (trade direction)
 
 InpTradeEnabled             true     // master switch (UI toggle overrides)
