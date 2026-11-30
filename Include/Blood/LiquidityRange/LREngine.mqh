@@ -152,6 +152,26 @@ bool LR_IsHTFTf(const string tfStr)
 }
 
 //+------------------------------------------------------------------+
+//| Is this timeframe an entry (tradeable) timeframe?                |
+//+------------------------------------------------------------------+
+bool LR_IsEntryTf(const string tfStr)
+{
+   for(int i = 0; i < g_tfCount; i++)
+      if(g_tfs[i] == tfStr)
+         return true;
+   return false;
+}
+
+//+------------------------------------------------------------------+
+//| Bias-only range: an HTF that is not also an entry timeframe.     |
+//| Such ranges are not subject to the formBars expiry.              |
+//+------------------------------------------------------------------+
+bool LR_IsBiasOnlyTf(const string tfStr)
+{
+   return (LR_IsHTFTf(tfStr) && !LR_IsEntryTf(tfStr));
+}
+
+//+------------------------------------------------------------------+
 //| Range metadata (attempts / failures / retirement)                |
 //+------------------------------------------------------------------+
 int LR_MetaFind(const string key)
@@ -400,6 +420,10 @@ void LR_EvalRange(LRRange &r, const MqlRates &data[])
       oldest = (idx > 1 ? idx - 1 : newest);
    }
 
+   //--- an HTF range used only for the bias must not expire on time: it stays
+   //--- valid until the zone itself is violated. Its lifetime is the sentiment.
+   bool timeLimited = !LR_IsBiasOnlyTf(r.tfStr);
+
    if(oldest > ci - 1)
       oldest = ci - 1;
    if(oldest < newest)
@@ -414,7 +438,7 @@ void LR_EvalRange(LRRange &r, const MqlRates &data[])
          continue;
 
       // window already closed: nothing further can matter
-      if(r.grabbed && r.windowEnd > 0 && data[j].time >= r.windowEnd)
+      if(timeLimited && r.grabbed && r.windowEnd > 0 && data[j].time >= r.windowEnd)
       {
          r.retired = true;
          r.lastEval = data[newest].time;
@@ -452,7 +476,7 @@ void LR_EvalRange(LRRange &r, const MqlRates &data[])
 
    r.lastEval = data[newest].time;
 
-   if(r.grabbed && !r.retired && r.windowEnd > 0 && TimeCurrent() >= r.windowEnd)
+   if(timeLimited && r.grabbed && !r.retired && r.windowEnd > 0 && TimeCurrent() >= r.windowEnd)
       r.retired = true;
 
    if(r.attempts >= g_cfg.maxAttempts)
@@ -871,6 +895,12 @@ void LR_RefreshPair(const int pairIdx)
    {
       if(g_ranges[k].symbol != symbol || g_ranges[k].tfStr != tfStr)
          continue;
+
+      // a range whose confirmation fell out of the data window can no longer
+      // be evaluated; drop it instead of letting it accumulate
+      if(!g_ranges[k].retired && g_ranges[k].confirmTime < data[need - 1].time)
+         g_ranges[k].retired = true;
+
       if(!g_ranges[k].retired)
          continue;
       for(int m = k; m < g_rangeCount - 1; m++)
@@ -1335,8 +1365,13 @@ bool LR_EngineInit(const LRSettings &cfg, const string symbolsStr,
          maxEntrySec = sec;
    }
    for(int i = 0; i < g_htfCount; i++)
+   {
       if(PeriodSeconds(GetPeriodValue(g_htfs[i])) <= maxEntrySec)
          LR_Log("WARNING: HTF " + g_htfs[i] + " is not higher than every entry timeframe");
+      if(LR_IsEntryTf(g_htfs[i]))
+         LR_Log("WARNING: " + g_htfs[i] + " is both an entry and an HTF timeframe; "
+                "it keeps the entry expiry, so the bias from it is time-limited");
+   }
 
    if(armed == 0)
       LR_Log("WARNING: no armed ranges after the backfill - no trade is possible "

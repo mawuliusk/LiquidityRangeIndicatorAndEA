@@ -133,6 +133,11 @@ grab and violation rules. It is never traded; it only grants direction.
 If no such range exists, that direction is closed for LTF entries — from every entry timeframe,
 not just one. The opposite direction is unaffected.
 
+**Lifetime:** a bias-only HTF range is **not** subject to the `formBars` window. It stays valid
+until it is violated (a close beyond its far border), because the bias is a price-location fact,
+not tradeable setup freshness. A timeframe that appears in *both* the entry and HTF lists keeps
+the entry expiry and logs a warning.
+
 HTF pairs are tracked for the bias but are not tradeable, and their ranges are drawn in the pale
 colours, like the indicator's HTF overlays.
 
@@ -284,9 +289,10 @@ Notes:
 
 ## 13. Open items
 
-1. **Bias loss on an open trade** — the bias gates entries. Whether a trade should also react if
-   the HTF bias disappears mid-flight (e.g. stop trailing, early exit) is not yet defined.
-2. Migrate the indicator onto `LRAnalyzer.mqh` so there is a single detector (A1, C3).
-3. Strategy Tester validation: single-symbol and multi-symbol runs, worthiness of the 1.5 RR floor
+1. Migrate the indicator onto `LRAnalyzer.mqh` so there is a single detector (A1, C3).
+2. Strategy Tester validation: single-symbol and multi-symbol runs, worthiness of the 1.5 RR floor
    with the 90% target, and the effect of the HTF filter on trade count.
-4. Prune the metadata file (it grows for the life of the account).
+3. Prune the metadata file (it grows for the life of the account).
+
+Resolved: the HTF bias gates entries only — an open trade keeps running to its TP/SL,
+exactly as with the top-border violation rule.
