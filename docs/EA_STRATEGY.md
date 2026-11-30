@@ -114,12 +114,11 @@ A violation kills the **range**, never the **open position**.
    price. That is a **floor on the distance**, not an addition to the padding: if the stop is
    already far enough away, it changes nothing. Widen only, never narrow.
 6. **RR filter** — using the *final* SL, after widening:
-   `(TP − entry)/(entry − SL) ≥ InpMinRR` (1.5). If it fails, **skip — no TP extension, no re-entry
-   attempt consumed**.
+   `(level(InpRRLevelPct) − entry)/(entry − SL) ≥ InpMinRR` (1.5). The reward is measured to the
+   RR reference level (default 75%), **not** to a take profit. If it fails, **skip — no extension,
+   no re-entry attempt consumed**.
 7. **Sizing** — see §6.
-8. **Send** — market order with server-side SL and TP; consume one attempt.
-
-`TP = PriceAt(InpTPPercent)` (default 90).
+8. **Send** — market order with server-side SL, **no take profit**; consume one attempt.
 
 ### HTF bias in detail
 
@@ -165,25 +164,38 @@ colours, like the indicator's HTF overlays.
 
 ## 7. Management (per tick, open positions only)
 
-**Break-even** — move SL to entry **only when both** hold:
+There is **no fixed take profit**. A trade exits through the trailed stop, or through the
+opposite-POI rule below.
 
-- price is at or beyond `InpBE_LevelPct` (default 75%), and
-- the trade has at least `InpBE_RR` (default 1:1) in unrealized profit.
+Let `p` be where price sits on the range scale, in trade direction:
+`p = (price − lvl0) / H × 100` for a buy, mirrored for a sell.
 
-If the RR is reached but the level is not, do nothing.
+| Condition | Stop goes to |
+| --- | --- |
+| `p < InpBE_LevelPct` | unchanged |
+| `p = InpBE_LevelPct` (75) | break-even, only if at least `InpBE_RR` (1:1) |
+| `p = 75 + k × InpTrailStepPct` | `level(k × InpTrailStepPct)` |
 
-**Protective move** — if `level(TP)` is beyond `InpTrailTriggerPct` (default 100%) and price
-reaches that trigger, move the SL to `InpTrailLevelPct` (default 25%).
+With the defaults: at 100% the stop is at 25%, at 125% at 50%, at 150% at 75%, and so on.
 
-- Clamp: never place the SL below entry (buy) / above entry (sell). If the protective level
-  would be worse than break-even, use break-even instead.
-- With TP at 90% the protective move is dormant; it only fires when TP is set beyond the trigger.
+- The stop is placed one spread on the safe side of the computed level (break-even included), so
+  an exit covers the spread rather than sitting exactly on it.
+- The stop never moves backwards. If a step lands below an existing stop — possible with a deep
+  entry — the tighter stop is kept.
+- The broker's minimum stop distance is respected; a move that would violate it is skipped until
+  the next step.
 
-The threshold prices are computed **once at entry** from the range levels and stored with the
-trade, so changing an input and re-attaching cannot jump the stop on a live position.
+### Exit rule
 
-All SL/TP live **server-side** on the order. The EA modifies them; it never enforces stops by
-watching price.
+Once price has cleared the **100% level**, the trade starts counting **opposite POIs** — the same
+wick + confirmation definition used for entries, in the direction opposite to the trade. On the
+**second** one confirmed after that moment, the position is closed at market.
+
+The counter starts at zero at the clearing moment and is persisted with the trade.
+
+All SL live **server-side** on the order. The EA modifies them; it never enforces stops by
+watching price. The opposite-POI exit is an EA action, so it needs the EA running — the trailed
+stop protects the position in the meantime.
 
 ---
 
@@ -249,7 +261,7 @@ InpMaxGapCandles            5
 InpMinConfirmationCandles   9
 InpMaxConfirmationCandles   13
 
-InpTPPercent                90.0
+InpRRLevelPct               75.0     // RR is measured to this level
 InpMinRR                    1.5
 InpSLBufferPoints           0.0
 
@@ -261,8 +273,7 @@ InpMaxAttemptsPerRange      3
 
 InpBE_RR                    1.0      // break-even: minimum RR
 InpBE_LevelPct              75.0     // break-even: range level
-InpTrailTriggerPct          100.0    // protective move: trigger level
-InpTrailLevelPct            25.0     // protective move: new stop level
+InpTrailStepPct             25.0     // trail: stop advances one step per this many % of range
 
 InpHTFBiasFromPct           -60.0    // bias band floor (trade direction)
 InpHTFBiasToPct             100.0    // bias band ceiling (trade direction)
@@ -285,7 +296,8 @@ InpSendAlerts               true     // UI toggle
 | Entry band, RR, spread-aware SL | `LREngine.mqh` — `LR_TryEntry` |
 | HTF bias (−25%..100% of an armed HTF range) | `LREngine.mqh` — `LR_HTFBias` |
 | Sizing, risk cap, stop level | `LRTrade.mqh` |
-| Break-even and protective stop | `LREngine.mqh` — `LR_ManageTrades` (thresholds from inputs) |
+| Break-even and stepped trail | `LREngine.mqh` — `LR_ManageTrades` |
+| Opposite-POI exit after 100% | `LREngine.mqh` — `LR_CheckExitPOIs` |
 | Attempts, failures, retirement | `LR_HandleClosed`, `LR_EvalRange` |
 | Persistence | `LR_EA_META.csv`, `LR_EA_TRADES.csv` |
 | Shell / inputs | `Experts/Blood/LiquidityRangeEA.mq5` |

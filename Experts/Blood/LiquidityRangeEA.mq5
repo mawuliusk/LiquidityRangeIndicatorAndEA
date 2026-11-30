@@ -36,7 +36,7 @@ input int    InpMaxConfirmationCandles = 13;         // Max candles used to exte
 //| Entry                                                            |
 //+------------------------------------------------------------------+
 input group "Entry"
-input double InpTPPercent       = 90.0;              // Take profit as % level of the range
+input double InpRRLevelPct      = 75.0;              // RR is measured to this range level (%)
 input double InpMinRR           = 1.5;               // Minimum risk/reward to accept a trade
 input double InpSLBufferPoints  = 0.0;               // Extra stop buffer beyond the entry POI (points)
 
@@ -56,8 +56,7 @@ input int    InpMaxAttemptsPerRange    = 3;          // Failed attempts before a
 input group "Trade management"
 input double InpBE_RR           = 1.0;               // Break-even: minimum risk/reward reached
 input double InpBE_LevelPct     = 75.0;              // Break-even: range level that must be reached (%)
-input double InpTrailTriggerPct = 100.0;             // Protective move: range level that triggers it (%)
-input double InpTrailLevelPct   = 25.0;              // Protective move: range level used as the new stop (%)
+input double InpTrailStepPct    = 25.0;              // Trail: stop advances one step per this many % of range
 
 //+------------------------------------------------------------------+
 //| HTF bias                                                         |
@@ -100,7 +99,6 @@ void BuildSettings(LRSettings &s)
    s.maxGap          = InpMaxGapCandles;
    s.minConf         = InpMinConfirmationCandles;
    s.maxConf         = InpMaxConfirmationCandles;
-   s.tpPct           = InpTPPercent;
    s.minRR           = InpMinRR;
    s.slBufferPoints  = InpSLBufferPoints;
    s.riskPct         = InpRiskPercent;
@@ -110,8 +108,7 @@ void BuildSettings(LRSettings &s)
    s.maxAttempts     = InpMaxAttemptsPerRange;
    s.beRR            = InpBE_RR;
    s.beLevelPct      = InpBE_LevelPct;
-   s.trailTriggerPct = InpTrailTriggerPct;
-   s.trailLevelPct   = InpTrailLevelPct;
+   s.trailStepPct    = InpTrailStepPct;
    s.biasFromPct     = InpHTFBiasFromPct;
    s.biasToPct       = InpHTFBiasToPct;
    s.verbose         = InpVerboseLog;
@@ -155,11 +152,6 @@ int OnInit()
       Print("BackfillBars too low. Minimum: ", InpMaxConfirmationCandles + 20);
       return INIT_PARAMETERS_INCORRECT;
    }
-   if(InpTPPercent <= 0.0 || InpTPPercent > 125.0)
-   {
-      Print("TPPercent must be in (0, 125]");
-      return INIT_PARAMETERS_INCORRECT;
-   }
    if(InpRiskPercent <= 0.0 || InpMaxRealizedRiskPercent < InpRiskPercent)
    {
       Print("Invalid risk percentages");
@@ -180,19 +172,15 @@ int OnInit()
       Print("BE_LevelPct must be in (0, 125]");
       return INIT_PARAMETERS_INCORRECT;
    }
-   if(InpTrailTriggerPct <= 0.0 || InpTrailTriggerPct > 125.0)
+   if(InpTrailStepPct <= 0.0 || InpTrailStepPct > 125.0)
    {
-      Print("TrailTriggerPct must be in (0, 125]");
+      Print("TrailStepPct must be in (0, 125]");
       return INIT_PARAMETERS_INCORRECT;
    }
-   if(InpTrailLevelPct < -25.0 || InpTrailLevelPct > 125.0)
+   if(InpRRLevelPct <= 0.0 || InpRRLevelPct > 125.0)
    {
-      Print("TrailLevelPct must be in [-25, 125]");
+      Print("RRLevelPct must be in (0, 125]");
       return INIT_PARAMETERS_INCORRECT;
-   }
-   if(InpTrailTriggerPct <= InpBE_LevelPct)
-   {
-      Print("Warning: TrailTriggerPct <= BE_LevelPct - the protective move may fire before break-even");
    }
    if(InpOverlapCandles < 0 || InpDrawHistoryBars < 0)
    {

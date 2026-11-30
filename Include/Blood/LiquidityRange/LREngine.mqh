@@ -109,6 +109,27 @@ void LR_TradeRemove(const int idx)
 }
 
 //+------------------------------------------------------------------+
+//| Timeframe encoded in a range/trade key                           |
+//+------------------------------------------------------------------+
+string LR_TfFromKey(const string key)
+{
+   string parts[];
+   if(StringSplit(key, '|', parts) < 2)
+      return "";
+   return parts[1];
+}
+
+//+------------------------------------------------------------------+
+//| Any level of a trade's range scale                               |
+//+------------------------------------------------------------------+
+double LR_TradeLevel(const LRTrade &t, const double pct)
+{
+   if(!t.isBuy)
+      return t.lvl0 - pct * t.height / 100.0;
+   return t.lvl0 + pct * t.height / 100.0;
+}
+
+//+------------------------------------------------------------------+
 //| Symbol/timeframe pair registry                                   |
 //+------------------------------------------------------------------+
 int LR_FindPair(const string symbol, const string tfStr)
@@ -276,13 +297,16 @@ void LR_TradesSave()
 
    for(int i = 0; i < g_tradeCount; i++)
    {
-      FileWrite(h, StringFormat("%I64u;%s;%s;%d;%.8f;%.8f;%.8f;%.8f;%.8f;%.8f;%.8f;%I64d;%d;%d",
+      FileWrite(h, StringFormat("%I64u;%s;%s;%d;%.8f;%.8f;%.8f;%.8f;%.8f;%.8f;%.8f;%I64d;%d;%d;%.8f;%.8f;%d;%d;%I64d",
                 g_trades[i].ticket, g_trades[i].key, g_trades[i].symbol,
                 g_trades[i].isBuy ? 1 : 0, g_trades[i].entry, g_trades[i].sl,
                 g_trades[i].tp, g_trades[i].priceTrail, g_trades[i].priceBE,
                 g_trades[i].priceTrigger, g_trades[i].lvlTp,
                 (long)g_trades[i].opened, g_trades[i].beDone ? 1 : 0,
-                g_trades[i].tp2Done ? 1 : 0));
+                g_trades[i].tp2Done ? 1 : 0,
+                g_trades[i].lvl0, g_trades[i].height,
+                g_trades[i].cleared100 ? 1 : 0, g_trades[i].oppPOIs,
+                (long)g_trades[i].clearTime));
    }
    FileClose(h);
 }
@@ -323,6 +347,13 @@ void LR_TradesLoad()
       t.opened  = (datetime)StringToInteger(f[11]);
       t.beDone  = (f[12] == "1");
       t.tp2Done = (f[13] == "1");
+
+      t.lvl0       = (ArraySize(f) > 14) ? StringToDouble(f[14]) : 0.0;
+      t.height     = (ArraySize(f) > 15) ? StringToDouble(f[15]) : 0.0;
+      t.cleared100 = (ArraySize(f) > 16) ? (f[16] == "1") : false;
+      t.oppPOIs    = (ArraySize(f) > 17) ? (int)StringToInteger(f[17]) : 0;
+      t.clearTime  = (ArraySize(f) > 18) ? (datetime)StringToInteger(f[18]) : 0;
+
       LR_TradeAdd(t);
    }
    FileClose(h);
@@ -539,6 +570,34 @@ bool LR_FindEntryPOI(const LRRange &r, const MqlRates &data[],
 }
 
 //+------------------------------------------------------------------+
+//| Fresh POI on the just closed bar, direction independent of any    |
+//| range (used by the exit rule)                                    |
+//+------------------------------------------------------------------+
+bool LR_FindFreshPOI(const MqlRates &data[], const bool isBuy,
+                     double &poiHigh, double &poiLow, datetime &poiTime)
+{
+   int n = ArraySize(data);
+   int maxW = MathMin(g_cfg.maxGap + 2, n - 1);
+
+   for(int w = 2; w <= maxW; w++)
+   {
+      if(!LR_HasWick(w, g_cfg.minWickRatio, 0.0, data))
+         continue;
+
+      double ph = 0.0, pl = 0.0;
+      int ci = LR_FindConfirmation(w, g_cfg.maxGap, isBuy, ph, pl, data);
+      if(ci != 1)
+         continue;
+
+      poiHigh = ph;
+      poiLow  = pl;
+      poiTime = data[w].time;
+      return true;
+   }
+   return false;
+}
+
+//+------------------------------------------------------------------+
 //| Higher timeframe bias                                            |
 //|   An armed HTF range in the SAME direction must exist, and the    |
 //|   price must sit between its -25% and 100% levels.               |
@@ -696,11 +755,13 @@ bool LR_TryEntry(const string symbol, const string tfStr, const MqlRates &data[]
          continue;
       }
 
-      double tp = LR_NormalizePrice(symbol, LR_PriceAt(r.lv, g_cfg.tpPct));
-      double reward = isBuy ? (tp - entry) : (entry - tp);
+      // RR is measured to the configured reference level (default 75%),
+      // not to a take profit: the trade is trailed, not targeted.
+      double rrLevel = LR_NormalizePrice(symbol, LR_PriceAt(r.lv, g_cfg.rrLevelPct));
+      double reward  = isBuy ? (rrLevel - entry) : (entry - rrLevel);
       if(reward <= 0.0)
       {
-         reason = "TP is behind the entry";
+         reason = "RR reference level is behind the entry";
          continue;
       }
       if(reward / risk < g_cfg.minRR)
@@ -737,46 +798,50 @@ bool LR_TryEntry(const string symbol, const string tfStr, const MqlRates &data[]
 
       string comment = StringFormat("LR %s %s", tfStr, isBuy ? "B" : "S");
       ulong ticket = 0;
-      if(!LR_OpenMarket(symbol, isBuy, lots, sl, tp, comment, ticket))
+      if(!LR_OpenMarket(symbol, isBuy, lots, sl, 0.0, comment, ticket))
       {
          reason = StringFormat("order rejected (retcode %u)", g_trade.ResultRetcode());
          continue;
       }
 
-   LRTrade t;
-   t.ticket = ticket;
-   t.key    = r.key;
-   t.symbol = symbol;
-   t.isBuy  = isBuy;
-   t.entry  = PositionSelectByTicket(ticket) ? PositionGetDouble(POSITION_PRICE_OPEN) : entry;
-   t.sl     = sl;
-   t.tp     = tp;
-   t.priceTrail   = LR_PriceAt(r.lv, g_cfg.trailLevelPct);
-   t.priceBE      = LR_PriceAt(r.lv, g_cfg.beLevelPct);
-   t.priceTrigger = LR_PriceAt(r.lv, g_cfg.trailTriggerPct);
-   t.lvlTp        = tp;
-   t.opened = TimeCurrent();
-   t.beDone = false;
-   t.tp2Done = false;
-   LR_TradeAdd(t);
+      LRTrade t;
+      t.ticket = ticket;
+      t.key    = r.key;
+      t.symbol = symbol;
+      t.isBuy  = isBuy;
+      t.entry  = PositionSelectByTicket(ticket) ? PositionGetDouble(POSITION_PRICE_OPEN) : entry;
+      t.sl     = sl;
+      t.tp     = 0.0;
+      t.priceTrail   = LR_PriceAt(r.lv, g_cfg.beLevelPct);
+      t.priceBE      = LR_PriceAt(r.lv, g_cfg.beLevelPct);
+      t.priceTrigger = LR_PriceAt(r.lv, 100.0);
+      t.lvlTp        = 0.0;
+      t.opened = TimeCurrent();
+      t.beDone = false;
+      t.tp2Done = false;
+      t.lvl0       = r.lv.lvl0;
+      t.height     = r.lv.height;
+      t.cleared100 = false;
+      t.oppPOIs    = 0;
+      t.clearTime  = 0;
+      LR_TradeAdd(t);
 
-   g_ranges[ri].attempts++;
-   LR_MetaStore(g_ranges[ri]);
-   LR_MetaSave();
-   LR_TradesSave();
+      g_ranges[ri].attempts++;
+      LR_MetaStore(g_ranges[ri]);
+      LR_MetaSave();
+      LR_TradesSave();
 
-   LR_Log(StringFormat("%s %s %s entry=%s sl=%s tp=%s lots=%.2f rr=%.2f",
-                       symbol, tfStr, isBuy ? "BUY" : "SELL",
-                       DoubleToString(t.entry, dg), DoubleToString(sl, dg),
-                       DoubleToString(tp, dg), lots, reward / risk));
+      LR_Log(StringFormat("%s %s %s entry=%s sl=%s lots=%.2f rr@%g%%=%.2f",
+                          symbol, tfStr, isBuy ? "BUY" : "SELL",
+                          DoubleToString(t.entry, dg), DoubleToString(sl, dg),
+                          lots, g_cfg.rrLevelPct, reward / risk));
 
-   if(g_cfg.alerts)
-      SendNotification(StringFormat("%s %s %s @ %s  SL %s  TP %s",
-                       symbol, tfStr, isBuy ? "BUY" : "SELL",
-                       DoubleToString(t.entry, dg),
-                       DoubleToString(sl, dg),
-                       DoubleToString(tp, dg)));
-   return true;
+      if(g_cfg.alerts)
+         SendNotification(StringFormat("%s %s %s @ %s  SL %s  (no TP, trailed)",
+                          symbol, tfStr, isBuy ? "BUY" : "SELL",
+                          DoubleToString(t.entry, dg),
+                          DoubleToString(sl, dg)));
+      return true;
    }   // end candidate loop
 
    if(g_cfg.verbose)
@@ -784,6 +849,46 @@ bool LR_TryEntry(const string symbol, const string tfStr, const MqlRates &data[]
                           symbol, tfStr, nc, reason));
 
    return false;
+}
+
+//+------------------------------------------------------------------+
+//| Exit rule: after clearing 100%, two opposite POIs close the trade |
+//+------------------------------------------------------------------+
+void LR_CheckExitPOIs(const string symbol, const string tfStr, const MqlRates &data[])
+{
+   for(int i = g_tradeCount - 1; i >= 0; i--)
+   {
+      if(!g_trades[i].cleared100)
+         continue;
+      if(g_trades[i].symbol != symbol)
+         continue;
+      if(LR_TfFromKey(g_trades[i].key) != tfStr)
+         continue;
+
+      double ph = 0.0, pl = 0.0;
+      datetime poiTime = 0;
+      if(!LR_FindFreshPOI(data, !g_trades[i].isBuy, ph, pl, poiTime))
+         continue;
+      if(data[1].time <= g_trades[i].clearTime)
+         continue;
+
+      g_trades[i].oppPOIs++;
+      LR_TradesSave();
+
+      LR_Log(StringFormat("%s %s %s: opposite POI %d of 2 after clearing 100%%",
+                          symbol, tfStr, g_trades[i].isBuy ? "BUY" : "SELL",
+                          g_trades[i].oppPOIs));
+
+      if(g_trades[i].oppPOIs >= 2)
+      {
+         ulong ticket = g_trades[i].ticket;
+         if(g_trade.PositionClose(ticket))
+            LR_Log(StringFormat("%s %s: closed on two opposite POIs", symbol, tfStr));
+         else
+            LR_Log(StringFormat("%s %s: close failed (retcode %u)", symbol, tfStr,
+                                g_trade.ResultRetcode()));
+      }
+   }
 }
 
 //+------------------------------------------------------------------+
@@ -939,6 +1044,8 @@ void LR_RefreshPair(const int pairIdx)
    {
       if(g_pairs[pairIdx].tradeable)
          LR_TryEntry(symbol, tfStr, data);
+
+      LR_CheckExitPOIs(symbol, tfStr, data);
       g_drawDirty = true;
    }
 
@@ -963,7 +1070,8 @@ void LR_HandleClosed(const int idx)
    if(g_trades[idx].beDone && outPx > 0.0)
    {
       double point = SymbolInfoDouble(sym, SYMBOL_POINT);
-      if(MathAbs(outPx - g_trades[idx].entry) <= 2.0 * point)
+      double tol   = LR_SpreadPrice(sym) + 3.0 * point;
+      if(MathAbs(outPx - g_trades[idx].entry) <= tol)
          beExit = true;
    }
 
@@ -1008,7 +1116,7 @@ void LR_ManageTrades()
          continue;
       }
 
-      if(g_trades[i].priceBE <= 0.0)
+      if(g_trades[i].height <= 0.0)
          continue;   // levels unknown (reconciled position): leave untouched
 
       string symbol = g_trades[i].symbol;
@@ -1022,58 +1130,79 @@ void LR_ManageTrades()
          continue;
 
       double point   = SymbolInfoDouble(symbol, SYMBOL_POINT);
+      double spread  = LR_SpreadPrice(symbol);
       double minMove = 10.0 * point;
 
-      //--- break-even: configured range level AND configured RR
-      if(!g_trades[i].beDone)
+      //--- position of price on the range scale, in trade direction
+      double pPct = (isBuy ? (px - g_trades[i].lvl0) : (g_trades[i].lvl0 - px))
+                    / g_trades[i].height * 100.0;
+
+      //--- clearing 100% arms the opposite-POI exit rule
+      if(!g_trades[i].cleared100 && pPct >= 100.0)
       {
-         double risk0 = isBuy ? (entry - g_trades[i].sl) : (g_trades[i].sl - entry);
-         if(risk0 > 0.0)
-         {
-            double rrTarget = risk0 * g_cfg.beRR;
-            bool rrOk  = isBuy ? ((px - entry) >= rrTarget) : ((entry - px) >= rrTarget);
-            bool lvlOk = isBuy ? (px >= g_trades[i].priceBE) : (px <= g_trades[i].priceBE);
-            if(rrOk && lvlOk)
-            {
-               double be = LR_NormalizePrice(symbol, entry);
-               bool better = isBuy ? (sl < be) : (sl > be || sl <= 0.0);
-               if(better && MathAbs(px - be) > minMove)
-               {
-                  if(LR_ModifyStops(ticket, be, tp))
-                  {
-                     g_trades[i].beDone = true;
-                     LR_TradesSave();
-                  }
-               }
-            }
-         }
+         g_trades[i].cleared100 = true;
+         g_trades[i].clearTime  = TimeCurrent();
+         LR_TradesSave();
       }
 
-      //--- TP beyond the trigger level: move SL to the protective level
-      bool tpBeyond = isBuy ? (g_trades[i].lvlTp > g_trades[i].priceTrigger + point / 2.0)
-                            : (g_trades[i].lvlTp < g_trades[i].priceTrigger - point / 2.0);
-      if(!g_trades[i].tp2Done && tpBeyond)
+      //--- stepped trail
+      //      p <  beLevel            : original stop
+      //      p == beLevel            : break-even (needs beRR and the level)
+      //      p == beLevel + k * step : stop at k * step % of the range
+      if(pPct < g_cfg.beLevelPct)
+         continue;
+
+      double k = MathFloor((pPct - g_cfg.beLevelPct) / g_cfg.trailStepPct);
+      if(k < 0.0)
+         k = 0.0;
+
+      double target = 0.0;
+      if(k == 0.0)
       {
-         bool reached = isBuy ? (px >= g_trades[i].priceTrigger)
-                              : (px <= g_trades[i].priceTrigger);
-         if(reached)
-         {
-            double target = isBuy ? MathMax(g_trades[i].priceTrail, entry)
-                                  : MathMin(g_trades[i].priceTrail, entry);
-            target = LR_NormalizePrice(symbol, target);
-            bool better = isBuy ? (target > sl) : (target < sl || sl <= 0.0);
-            if(better && MathAbs(px - target) > minMove)
-            {
-               if(LR_ModifyStops(ticket, target, tp))
-               {
-                  g_trades[i].tp2Done = true;
-                  LR_TradesSave();
-               }
-            }
-            else
-               g_trades[i].tp2Done = true;
-         }
+         if(g_trades[i].beDone)
+            continue;
+
+         double risk0 = isBuy ? (entry - g_trades[i].sl) : (g_trades[i].sl - entry);
+         if(risk0 <= 0.0)
+            continue;
+
+         double rrTarget = risk0 * g_cfg.beRR;
+         bool rrOk = isBuy ? ((px - entry) >= rrTarget) : ((entry - px) >= rrTarget);
+         if(!rrOk)
+            continue;
+
+         target = isBuy ? entry + spread : entry - spread;
       }
+      else
+      {
+         double lvl = LR_TradeLevel(g_trades[i], k * g_cfg.trailStepPct);
+         target = isBuy ? lvl + spread : lvl - spread;
+      }
+
+      target = LR_NormalizePrice(symbol, target);
+
+      bool better = isBuy ? (target > sl) : (target < sl || sl <= 0.0);
+      if(!better)
+         continue;
+
+      long   stopsLevel = SymbolInfoInteger(symbol, SYMBOL_TRADE_STOPS_LEVEL);
+      double minDist    = (double)stopsLevel * point;
+      if(MathAbs(px - target) < MathMax(minMove, minDist))
+         continue;
+
+      if(!LR_ModifyStops(ticket, target, tp))
+         continue;
+
+      if(k == 0.0)
+         g_trades[i].beDone = true;
+      LR_TradesSave();
+
+      int dg = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
+      LR_Log(StringFormat("%s %s %s stop -> %s (%g%% of range)",
+                          symbol, LR_TfFromKey(g_trades[i].key),
+                          isBuy ? "BUY" : "SELL",
+                          DoubleToString(target, dg),
+                          k * g_cfg.trailStepPct));
    }
 }
 
@@ -1456,6 +1585,11 @@ bool LR_ReconcilePositions()
       t.lvlTp        = 0.0;
       t.beDone = false;
       t.tp2Done = false;
+      t.lvl0 = 0.0;
+      t.height = 0.0;
+      t.cleared100 = false;
+      t.oppPOIs = 0;
+      t.clearTime = 0;
 
       int best = -1;
       for(int k = 0; k < g_rangeCount; k++)
@@ -1470,11 +1604,16 @@ bool LR_ReconcilePositions()
       if(best >= 0)
       {
          t.key          = g_ranges[best].key;
-         t.priceTrail   = LR_PriceAt(g_ranges[best].lv, g_cfg.trailLevelPct);
          t.priceBE      = LR_PriceAt(g_ranges[best].lv, g_cfg.beLevelPct);
-         t.priceTrigger = LR_PriceAt(g_ranges[best].lv, g_cfg.trailTriggerPct);
-         t.lvlTp        = t.priceTrigger;   // unknown: keep the protective move off
+         t.priceTrail   = t.priceBE;
+         t.priceTrigger = LR_PriceAt(g_ranges[best].lv, 100.0);
+         t.lvlTp        = 0.0;
+         t.lvl0         = g_ranges[best].lv.lvl0;
+         t.height       = g_ranges[best].lv.height;
       }
+      else
+         LR_Log(StringFormat("adopted position %I64u on %s with no matching range - "
+                             "stop management disabled for it", ticket, t.symbol));
       LR_TradeAdd(t);
       added = true;
    }

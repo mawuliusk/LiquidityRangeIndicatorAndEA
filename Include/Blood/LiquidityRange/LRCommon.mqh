@@ -120,13 +120,20 @@ struct LRTrade
    double   entry;
    double   sl;
    double   tp;
-   double   priceTrail;      // protective stop level (from the range levels)
-   double   priceBE;         // break-even trigger level
-   double   priceTrigger;    // protective move trigger level
-   double   lvlTp;           // take-profit level, cached for management tests
+   double   priceTrail;      // legacy: PriceAt(beLevelPct)
+   double   priceBE;         // legacy: PriceAt(beLevelPct)
+   double   priceTrigger;    // legacy: PriceAt(100)
+   double   lvlTp;           // legacy: unused (no fixed TP)
    datetime opened;
    bool     beDone;
-   bool     tp2Done;
+   bool     tp2Done;         // legacy
+   //--- range scale, used to compute any level at run time
+   double   lvl0;
+   double   height;
+   //--- exit rule: opposite POIs after the 100% level is cleared
+   bool     cleared100;
+   int      oppPOIs;
+   datetime clearTime;
 };
 
 //+------------------------------------------------------------------+
@@ -140,7 +147,7 @@ struct LRSettings
    int    maxGap;
    int    minConf;
    int    maxConf;
-   double tpPct;
+   double rrLevelPct;
    double minRR;
    double slBufferPoints;
    double riskPct;
@@ -150,8 +157,7 @@ struct LRSettings
    int    maxAttempts;
    double beRR;
    double beLevelPct;
-   double trailTriggerPct;
-   double trailLevelPct;
+   double trailStepPct;
    double biasFromPct;
    double biasToPct;
    bool   verbose;
