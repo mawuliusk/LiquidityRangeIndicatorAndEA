@@ -297,7 +297,7 @@ void LR_TradesSave()
 
    for(int i = 0; i < g_tradeCount; i++)
    {
-      FileWrite(h, StringFormat("%I64u;%s;%s;%d;%.8f;%.8f;%.8f;%.8f;%.8f;%.8f;%.8f;%I64d;%d;%d;%.8f;%.8f;%d;%d;%I64d",
+      FileWrite(h, StringFormat("%I64u;%s;%s;%d;%.8f;%.8f;%.8f;%.8f;%.8f;%.8f;%.8f;%I64d;%d;%d;%.8f;%.8f;%d;%d;%I64d;%.8f",
                 g_trades[i].ticket, g_trades[i].key, g_trades[i].symbol,
                 g_trades[i].isBuy ? 1 : 0, g_trades[i].entry, g_trades[i].sl,
                 g_trades[i].tp, g_trades[i].priceTrail, g_trades[i].priceBE,
@@ -306,7 +306,7 @@ void LR_TradesSave()
                 g_trades[i].tp2Done ? 1 : 0,
                 g_trades[i].lvl0, g_trades[i].height,
                 g_trades[i].cleared100 ? 1 : 0, g_trades[i].oppPOIs,
-                (long)g_trades[i].clearTime));
+                (long)g_trades[i].clearTime, g_trades[i].oppLevel));
    }
    FileClose(h);
 }
@@ -353,6 +353,7 @@ void LR_TradesLoad()
       t.cleared100 = (ArraySize(f) > 16) ? (f[16] == "1") : false;
       t.oppPOIs    = (ArraySize(f) > 17) ? (int)StringToInteger(f[17]) : 0;
       t.clearTime  = (ArraySize(f) > 18) ? (datetime)StringToInteger(f[18]) : 0;
+      t.oppLevel   = (ArraySize(f) > 19) ? StringToDouble(f[19]) : 0.0;
 
       LR_TradeAdd(t);
    }
@@ -823,6 +824,7 @@ bool LR_TryEntry(const string symbol, const string tfStr, const MqlRates &data[]
       t.height     = r.lv.height;
       t.cleared100 = false;
       t.oppPOIs    = 0;
+      t.oppLevel   = 0.0;
       t.clearTime  = 0;
       LR_TradeAdd(t);
 
@@ -865,6 +867,23 @@ void LR_CheckExitPOIs(const string symbol, const string tfStr, const MqlRates &d
       if(LR_TfFromKey(g_trades[i].key) != tfStr)
          continue;
 
+      //--- the counted opposite POI is invalidated by a close beyond it
+      if(g_trades[i].oppPOIs > 0 && g_trades[i].oppLevel > 0.0)
+      {
+         bool broken = g_trades[i].isBuy ? (data[1].close > g_trades[i].oppLevel)
+                                         : (data[1].close < g_trades[i].oppLevel);
+         if(broken)
+         {
+            int dg = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
+            LR_Log(StringFormat("%s %s %s: close beyond the opposite POI at %s - count reset",
+                                symbol, tfStr, g_trades[i].isBuy ? "BUY" : "SELL",
+                                DoubleToString(g_trades[i].oppLevel, dg)));
+            g_trades[i].oppPOIs  = 0;
+            g_trades[i].oppLevel = 0.0;
+            LR_TradesSave();
+         }
+      }
+
       double ph = 0.0, pl = 0.0;
       datetime poiTime = 0;
       if(!LR_FindFreshPOI(data, !g_trades[i].isBuy, ph, pl, poiTime))
@@ -873,17 +892,18 @@ void LR_CheckExitPOIs(const string symbol, const string tfStr, const MqlRates &d
          continue;
 
       g_trades[i].oppPOIs++;
+      g_trades[i].oppLevel = g_trades[i].isBuy ? ph : pl;
       LR_TradesSave();
 
-      LR_Log(StringFormat("%s %s %s: opposite POI %d of 2 after clearing 100%%",
+      LR_Log(StringFormat("%s %s %s: opposite POI %d of %d after clearing 100%%",
                           symbol, tfStr, g_trades[i].isBuy ? "BUY" : "SELL",
-                          g_trades[i].oppPOIs));
+                          g_trades[i].oppPOIs, g_cfg.exitPOICount));
 
-      if(g_trades[i].oppPOIs >= 2)
+      if(g_trades[i].oppPOIs >= g_cfg.exitPOICount)
       {
          ulong ticket = g_trades[i].ticket;
          if(g_trade.PositionClose(ticket))
-            LR_Log(StringFormat("%s %s: closed on two opposite POIs", symbol, tfStr));
+            LR_Log(StringFormat("%s %s: closed on the opposite-POI rule", symbol, tfStr));
          else
             LR_Log(StringFormat("%s %s: close failed (retcode %u)", symbol, tfStr,
                                 g_trade.ResultRetcode()));
@@ -1589,6 +1609,7 @@ bool LR_ReconcilePositions()
       t.height = 0.0;
       t.cleared100 = false;
       t.oppPOIs = 0;
+      t.oppLevel = 0.0;
       t.clearTime = 0;
 
       int best = -1;

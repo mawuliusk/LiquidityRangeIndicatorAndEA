@@ -188,10 +188,14 @@ With the defaults: at 100% the stop is at 25%, at 125% at 50%, at 150% at 75%, a
 ### Exit rule
 
 Once price has cleared the **100% level**, the trade starts counting **opposite POIs** — the same
-wick + confirmation definition used for entries, in the direction opposite to the trade. On the
-**second** one confirmed after that moment, the position is closed at market.
+wick + confirmation definition used for entries, in the direction opposite to the trade. When the
+count reaches `InpExitPOICount` (default 2), the position is closed at market.
 
-The counter starts at zero at the clearing moment and is persisted with the trade.
+**Count reset:** a counted POI is invalidated when a later candle closes beyond it — above its
+high for a sell POI in a buy trade, below its low for a buy POI in a sell trade. The count returns
+to zero, so only consecutive, unbroken opposite POIs can close the trade.
+
+The counter, the invalidation level and the clearing moment are persisted with the trade.
 
 All SL live **server-side** on the order. The EA modifies them; it never enforces stops by
 watching price. The opposite-POI exit is an EA action, so it needs the EA running — the trailed
@@ -274,6 +278,7 @@ InpMaxAttemptsPerRange      3
 InpBE_RR                    1.0      // break-even: minimum RR
 InpBE_LevelPct              75.0     // break-even: range level
 InpTrailStepPct             25.0     // trail: stop advances one step per this many % of range
+InpExitPOICount             2        // opposite POIs after 100% that close the trade
 
 InpHTFBiasFromPct           -60.0    // bias band floor (trade direction)
 InpHTFBiasToPct             100.0    // bias band ceiling (trade direction)

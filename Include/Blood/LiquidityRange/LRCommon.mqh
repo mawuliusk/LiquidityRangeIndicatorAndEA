@@ -133,6 +133,7 @@ struct LRTrade
    //--- exit rule: opposite POIs after the 100% level is cleared
    bool     cleared100;
    int      oppPOIs;
+   double   oppLevel;        // close beyond this resets the count
    datetime clearTime;
 };
 
@@ -158,6 +159,7 @@ struct LRSettings
    double beRR;
    double beLevelPct;
    double trailStepPct;
+   int    exitPOICount;
    double biasFromPct;
    double biasToPct;
    bool   verbose;

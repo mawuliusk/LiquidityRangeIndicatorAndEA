@@ -57,6 +57,7 @@ input group "Trade management"
 input double InpBE_RR           = 1.0;               // Break-even: minimum risk/reward reached
 input double InpBE_LevelPct     = 75.0;              // Break-even: range level that must be reached (%)
 input double InpTrailStepPct    = 25.0;              // Trail: stop advances one step per this many % of range
+input int    InpExitPOICount    = 2;                 // Opposite POIs after 100% that close the trade
 
 //+------------------------------------------------------------------+
 //| HTF bias                                                         |
@@ -112,6 +113,7 @@ void BuildSettings(LRSettings &s)
    s.beRR            = InpBE_RR;
    s.beLevelPct      = InpBE_LevelPct;
    s.trailStepPct    = InpTrailStepPct;
+   s.exitPOICount    = InpExitPOICount;
    s.biasFromPct     = InpHTFBiasFromPct;
    s.biasToPct       = InpHTFBiasToPct;
    s.verbose         = InpVerboseLog;
@@ -180,6 +182,11 @@ int OnInit()
       Print("TrailStepPct must be in (0, 125]");
       return INIT_PARAMETERS_INCORRECT;
    }
+   if(InpExitPOICount < 1)
+   {
+      Print("ExitPOICount must be at least 1");
+      return INIT_PARAMETERS_INCORRECT;
+   }
    if(InpRRLevelPct <= 0.0 || InpRRLevelPct > 125.0)
    {
       Print("RRLevelPct must be in (0, 125]");
@@ -223,9 +230,9 @@ int OnInit()
                        g_cfg.draw ? "ENABLED" : "DISABLED",
                        g_cfg.showPending ? "on" : "off",
                        g_cfg.filterOverlaps ? "on" : "off"));
-   LR_Log(StringFormat("entry: RR measured to %g%% (min %.2f); trail step %g%% from %g%%",
+   LR_Log(StringFormat("entry: RR measured to %g%% (min %.2f); trail step %g%% from %g%%; exit on %d opposite POI(s)",
                        g_cfg.rrLevelPct, g_cfg.minRR,
-                       g_cfg.trailStepPct, g_cfg.beLevelPct));
+                       g_cfg.trailStepPct, g_cfg.beLevelPct, g_cfg.exitPOICount));
 
    LR_DrawRanges();
 
