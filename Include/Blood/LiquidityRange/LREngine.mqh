@@ -399,6 +399,17 @@ bool LR_PositionExists(const string symbol, const bool isBuy, const bool lockWho
 }
 
 //+------------------------------------------------------------------+
+//| Bias band of a range, in price terms, direction-aware            |
+//+------------------------------------------------------------------+
+void LR_BiasBand(const LRRange &r, double &lo, double &hi)
+{
+   double a = LR_PriceAt(r.lv, g_cfg.biasFromPct);
+   double b = LR_PriceAt(r.lv, g_cfg.biasToPct);
+   lo = (a < b ? a : b);
+   hi = (a > b ? a : b);
+}
+
+//+------------------------------------------------------------------+
 //| Advance one range using new bars only                            |
 //+------------------------------------------------------------------+
 void LR_EvalRange(LRRange &r, const MqlRates &data[])
@@ -421,8 +432,9 @@ void LR_EvalRange(LRRange &r, const MqlRates &data[])
    }
 
    //--- an HTF range used only for the bias must not expire on time: it stays
-   //--- valid until the zone itself is violated. Its lifetime is the sentiment.
-   bool timeLimited = !LR_IsBiasOnlyTf(r.tfStr);
+   //--- valid until the zone itself is lost. Its lifetime is the sentiment.
+   bool biasOnly    = LR_IsBiasOnlyTf(r.tfStr);
+   bool timeLimited = !biasOnly;
 
    if(oldest > ci - 1)
       oldest = ci - 1;
@@ -462,9 +474,22 @@ void LR_EvalRange(LRRange &r, const MqlRates &data[])
          }
       }
 
-      // violation: a close beyond the far border
-      bool viol = r.isBuy ? (data[j].close > r.top) : (data[j].close < r.bottom);
-      if(viol)
+      // termination: a close outside the range's zone.
+      //   entry ranges : close beyond the far border
+      //   bias ranges  : close outside the bias band (either side), so a deep
+      //                  excursion below the origin side spends the range and
+      //                  it cannot revive when price wanders back in
+      bool lost;
+      if(biasOnly)
+      {
+         double blo, bhi;
+         LR_BiasBand(r, blo, bhi);
+         lost = (data[j].close < blo || data[j].close > bhi);
+      }
+      else
+         lost = r.isBuy ? (data[j].close > r.top) : (data[j].close < r.bottom);
+
+      if(lost)
       {
          r.violated      = true;
          r.violationTime = data[j].time;
@@ -535,8 +560,8 @@ bool LR_HTFBias(const string symbol, const bool isBuy, const double price)
       if(!LR_IsHTFTf(g_ranges[i].tfStr))
          continue;
 
-      double a  = LR_PriceAt(g_ranges[i].lv, -25.0);
-      double b  = LR_PriceAt(g_ranges[i].lv, 100.0);
+      double a  = LR_PriceAt(g_ranges[i].lv, g_cfg.biasFromPct);
+      double b  = LR_PriceAt(g_ranges[i].lv, g_cfg.biasToPct);
       double lo = (a < b ? a : b);
       double hi = (a > b ? a : b);
 

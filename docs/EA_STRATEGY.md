@@ -134,9 +134,18 @@ If no such range exists, that direction is closed for LTF entries — from every
 not just one. The opposite direction is unaffected.
 
 **Lifetime:** a bias-only HTF range is **not** subject to the `formBars` window. It stays valid
-until it is violated (a close beyond its far border), because the bias is a price-location fact,
-not tradeable setup freshness. A timeframe that appears in *both* the entry and HTF lists keeps
-the entry expiry and logs a warning.
+until a candle **closes outside its band** — on either side — at which point it is retired for good
+and cannot revive if price wanders back in. The upper side is the same test as the far-border
+violation; the lower side is what stops a deep excursion from reactivating a stale zone.
+
+```
+buy  : close < PriceAt(From) or close > PriceAt(To)  -> spent
+sell : close > PriceAt(From) or close < PriceAt(To)  -> spent
+```
+
+The band is `InpHTFBiasFromPct`..`InpHTFBiasToPct` (default −25..100), measured in trade
+direction with `PriceAt()`. A timeframe that appears in *both* the entry and HTF lists keeps the
+entry expiry and logs a warning.
 
 HTF pairs are tracked for the bias but are not tradeable, and their ranges are drawn in the pale
 colours, like the indicator's HTF overlays.
@@ -254,6 +263,9 @@ InpBE_RR                    1.0      // break-even: minimum RR
 InpBE_LevelPct              75.0     // break-even: range level
 InpTrailTriggerPct          100.0    // protective move: trigger level
 InpTrailLevelPct            25.0     // protective move: new stop level
+
+InpHTFBiasFromPct           -25.0    // bias band floor (trade direction)
+InpHTFBiasToPct             100.0    // bias band ceiling (trade direction)
 
 InpTradeEnabled             true     // master switch (UI toggle overrides)
 InpDrawRanges               true     // UI toggle

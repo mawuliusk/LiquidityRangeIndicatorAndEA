@@ -60,6 +60,13 @@ input double InpTrailTriggerPct = 100.0;             // Protective move: range l
 input double InpTrailLevelPct   = 25.0;              // Protective move: range level used as the new stop (%)
 
 //+------------------------------------------------------------------+
+//| HTF bias                                                         |
+//+------------------------------------------------------------------+
+input group "HTF bias"
+input double InpHTFBiasFromPct = -25.0;              // Bias band floor, trade direction (%; -25 = 25% beyond the origin)
+input double InpHTFBiasToPct   = 100.0;              // Bias band ceiling, trade direction (%; 100 = far border)
+
+//+------------------------------------------------------------------+
 //| Display                                                          |
 //+------------------------------------------------------------------+
 input group "Display"
@@ -105,6 +112,8 @@ void BuildSettings(LRSettings &s)
    s.beLevelPct      = InpBE_LevelPct;
    s.trailTriggerPct = InpTrailTriggerPct;
    s.trailLevelPct   = InpTrailLevelPct;
+   s.biasFromPct     = InpHTFBiasFromPct;
+   s.biasToPct       = InpHTFBiasToPct;
    s.verbose         = InpVerboseLog;
    s.tradeEnabled    = InpTradeEnabled;
    s.draw            = InpDrawRanges;
@@ -188,6 +197,16 @@ int OnInit()
    if(InpOverlapCandles < 0 || InpDrawHistoryBars < 0)
    {
       Print("OverlapCandles and DrawHistoryBars cannot be negative");
+      return INIT_PARAMETERS_INCORRECT;
+   }
+   if(InpHTFBiasFromPct >= InpHTFBiasToPct)
+   {
+      Print("HTF bias band: From must be lower than To (e.g. -25 and 100)");
+      return INIT_PARAMETERS_INCORRECT;
+   }
+   if(InpHTFBiasFromPct < -125.0 || InpHTFBiasToPct > 125.0)
+   {
+      Print("HTF bias band must stay within -125..125");
       return INIT_PARAMETERS_INCORRECT;
    }
 

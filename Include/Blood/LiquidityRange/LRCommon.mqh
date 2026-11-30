@@ -152,6 +152,8 @@ struct LRSettings
    double beLevelPct;
    double trailTriggerPct;
    double trailLevelPct;
+   double biasFromPct;
+   double biasToPct;
    bool   verbose;
    bool   tradeEnabled;
    bool   draw;
