@@ -93,12 +93,15 @@ input bool InpVerboseLog   = false;                  // Log entry candidates and
 //+------------------------------------------------------------------+
 void BuildSettings(LRSettings &s)
 {
+   ZeroMemory(s);
+
    s.backfillBars    = InpBackfillBars;
    s.minWickRatio    = InpMinWickRatio;
    s.minRangePoints  = InpMinRangePoints;
    s.maxGap          = InpMaxGapCandles;
    s.minConf         = InpMinConfirmationCandles;
    s.maxConf         = InpMaxConfirmationCandles;
+   s.rrLevelPct      = InpRRLevelPct;
    s.minRR           = InpMinRR;
    s.slBufferPoints  = InpSLBufferPoints;
    s.riskPct         = InpRiskPercent;
@@ -220,6 +223,9 @@ int OnInit()
                        g_cfg.draw ? "ENABLED" : "DISABLED",
                        g_cfg.showPending ? "on" : "off",
                        g_cfg.filterOverlaps ? "on" : "off"));
+   LR_Log(StringFormat("entry: RR measured to %g%% (min %.2f); trail step %g%% from %g%%",
+                       g_cfg.rrLevelPct, g_cfg.minRR,
+                       g_cfg.trailStepPct, g_cfg.beLevelPct));
 
    LR_DrawRanges();
 
