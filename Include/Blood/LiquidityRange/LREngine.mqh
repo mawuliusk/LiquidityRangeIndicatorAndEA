@@ -89,6 +89,19 @@ int LR_TradeFind(const ulong ticket)
    return -1;
 }
 
+//+------------------------------------------------------------------+
+//| Is a position from this range still open?                        |
+//+------------------------------------------------------------------+
+bool LR_RangeHasOpenTrade(const string key)
+{
+   if(key == "")
+      return false;
+   for(int i = 0; i < g_tradeCount; i++)
+      if(g_trades[i].key == key)
+         return true;
+   return false;
+}
+
 void LR_TradeAdd(LRTrade &t)
 {
    if(LR_TradeFind(t.ticket) >= 0)
@@ -465,8 +478,11 @@ void LR_EvalRange(LRRange &r, const MqlRates &data[])
 
    //--- an HTF range used only for the bias must not expire on time: it stays
    //--- valid until the zone itself is lost. Its lifetime is the sentiment.
+   //--- An entry range with an open position also stops ageing: the window
+   //--- resumes when the trade closes, so a slow trade cannot retire the range
+   //--- before its retry can happen.
    bool biasOnly    = LR_IsBiasOnlyTf(r.tfStr);
-   bool timeLimited = !biasOnly;
+   bool timeLimited = (!biasOnly && !LR_RangeHasOpenTrade(r.key));
 
    if(oldest > ci - 1)
       oldest = ci - 1;
@@ -1047,9 +1063,13 @@ void LR_RefreshPair(const int pairIdx)
          continue;
 
       // a range whose confirmation fell out of the data window can no longer
-      // be evaluated; drop it instead of letting it accumulate
+      // be evaluated; drop it instead of letting it accumulate. Ranges with an
+      // open position are kept so the retry bookkeeping still works.
       if(!g_ranges[k].retired && g_ranges[k].confirmTime < data[need - 1].time)
-         g_ranges[k].retired = true;
+      {
+         if(!LR_RangeHasOpenTrade(g_ranges[k].key))
+            g_ranges[k].retired = true;
+      }
 
       if(!g_ranges[k].retired)
          continue;
@@ -1098,6 +1118,12 @@ void LR_HandleClosed(const int idx)
    int ri = LR_FindRange(key);
    if(ri >= 0)
    {
+      // the range stopped ageing while this position was open: give the time
+      // back so the same number of bars remains for a retry
+      long openSeconds = (long)(TimeCurrent() - g_trades[idx].opened);
+      if(openSeconds > 0 && g_ranges[ri].windowEnd > 0)
+         g_ranges[ri].windowEnd += (datetime)openSeconds;
+
       if(beExit)
       {
          // attempt consumed, but not counted as a failure
@@ -1112,6 +1138,12 @@ void LR_HandleClosed(const int idx)
          g_ranges[ri].failures++;
          if(g_ranges[ri].failures >= g_cfg.maxAttempts)
             g_ranges[ri].retired = true;
+
+         LR_Log(StringFormat("%s: attempt %d failed (%d/%d), range %s",
+                             g_trades[idx].symbol,
+                             g_ranges[ri].attempts,
+                             g_ranges[ri].failures, g_cfg.maxAttempts,
+                             g_ranges[ri].retired ? "cancelled" : "still valid"));
       }
       LR_MetaStore(g_ranges[ri]);
    }
