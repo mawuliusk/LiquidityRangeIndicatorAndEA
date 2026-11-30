@@ -96,10 +96,14 @@ A violation kills the **range**, never the **open position**.
 2. **Entry POI confirmed** on the same symbol/TF, after the grab. Detection is the same as the
    range POI (wick + close beyond the wick extreme within `InpMaxGapCandles`), with no
    9–13-candle validation and no grab requirement. Entry right after the confirmation close.
-3. **Direction lock free** — no live position in that direction on that symbol.
-4. **Entry band** — buy: `level(−25) ≤ entry < level(50)`; sell: `level(50) < entry ≤ level(−25)`.
+3. **HTF bias holds** — there must be an armed range on one of the `InpHTFTimeframes`
+   (default `H1,H4`) in the **same direction**, and the entry price must sit between that
+   range's **−25% and 100%** levels. No armed HTF range in that direction → no trade in that
+   direction. An empty HTF list disables the filter.
+4. **Direction lock free** — no live position in that direction on that symbol.
+5. **Entry band** — buy: `level(−25) ≤ entry < level(50)`; sell: `level(50) < entry ≤ level(−25)`.
    This is the whole rule. The SL is **not** constrained by the band and may sit below −25%.
-5. **SL** — just beyond the entry POI, in trigger-price terms:
+6. **SL** — just beyond the entry POI, in trigger-price terms:
 
    | Direction | Stop price | Why |
    | --- | --- | --- |
@@ -116,6 +120,21 @@ A violation kills the **range**, never the **open position**.
 8. **Send** — market order with server-side SL and TP; consume one attempt.
 
 `TP = PriceAt(InpTPPercent)` (default 90).
+
+### HTF bias in detail
+
+An HTF range is detected and armed exactly like an entry-timeframe range — same POI, confirmation,
+grab and violation rules. It is never traded; it only grants direction.
+
+- An LTF **buy** requires some armed HTF **buy** range with `PriceAt(−25) ≤ price ≤ PriceAt(100)`.
+- An LTF **sell** requires some armed HTF **sell** range with `PriceAt(100) ≤ price ≤ PriceAt(−25)`
+  (the bounds are ordered automatically, so the same test works for both directions).
+
+If no such range exists, that direction is closed for LTF entries — from every entry timeframe,
+not just one. The opposite direction is unaffected.
+
+HTF pairs are tracked for the bias but are not tradeable, and their ranges are drawn in the pale
+colours, like the indicator's HTF overlays.
 
 ---
 
@@ -207,6 +226,7 @@ indicator uses.
 ```
 InpSymbols                  "Volatility 10 Index,..."   // traded instruments
 InpTradeTimeframes          "M2,M3,M5"                  // analysed, entered, managed
+InpHTFTimeframes            "H1,H4"                     // directional bias (empty = off)
 InpBackfillBars             2000
 
 InpMinWickRatio             0.05
@@ -246,6 +266,7 @@ InpSendAlerts               true     // UI toggle
 | Grab / violation semantics | `LREngine.mqh` — `LR_EvalRange` |
 | Entry POI live detection | `LREngine.mqh` — `LR_FindEntryPOI` |
 | Entry band, RR, spread-aware SL | `LREngine.mqh` — `LR_TryEntry` |
+| HTF bias (−25%..100% of an armed HTF range) | `LREngine.mqh` — `LR_HTFBias` |
 | Sizing, risk cap, stop level | `LRTrade.mqh` |
 | Break-even and protective stop | `LREngine.mqh` — `LR_ManageTrades` (thresholds from inputs) |
 | Attempts, failures, retirement | `LR_HandleClosed`, `LR_EvalRange` |
@@ -263,7 +284,9 @@ Notes:
 
 ## 13. Open items
 
-1. Migrate the indicator onto `LRAnalyzer.mqh` so there is a single detector (A1, C3).
-2. Strategy Tester validation: single-symbol and multi-symbol runs, worthiness of the 1.5 RR floor
-   with the 90% target.
-3. Prune the metadata file (it grows for the life of the account).
+1. **Bias loss on an open trade** — the bias gates entries. Whether a trade should also react if
+   the HTF bias disappears mid-flight (e.g. stop trailing, early exit) is not yet defined.
+2. Migrate the indicator onto `LRAnalyzer.mqh` so there is a single detector (A1, C3).
+3. Strategy Tester validation: single-symbol and multi-symbol runs, worthiness of the 1.5 RR floor
+   with the 90% target, and the effect of the HTF filter on trade count.
+4. Prune the metadata file (it grows for the life of the account).

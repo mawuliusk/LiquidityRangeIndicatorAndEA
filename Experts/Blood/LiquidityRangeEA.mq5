@@ -19,6 +19,7 @@
 input group "Instruments"
 input string InpSymbols         = "Volatility 10 Index,Volatility 10 (1s) Index,Volatility 25 (1s) Index,Volatility 25 Index,Volatility 30 Index,Volatility 30 (1s) Index,Volatility 50 Index,Volatility 50 (1s) Index"; // Symbols to trade (comma separated)
 input string InpTradeTimeframes = "M2,M3,M5";        // Timeframes to analyse, enter and manage (comma separated, lowest first)
+input string InpHTFTimeframes   = "H1,H4";           // Higher timeframes for the directional bias (empty = disabled)
 input int    InpBackfillBars    = 2000;              // History bars used to rebuild ranges at start
 
 //+------------------------------------------------------------------+
@@ -201,7 +202,7 @@ int OnInit()
    if(!AccountInfoInteger(ACCOUNT_TRADE_ALLOWED))
       Print("[LiquidityRange] WARNING: trading is disabled for this account");
 
-   if(!LR_EngineInit(s, InpSymbols, InpTradeTimeframes))
+   if(!LR_EngineInit(s, InpSymbols, InpTradeTimeframes, InpHTFTimeframes))
       return INIT_FAILED;
 
    LR_PanelInit();

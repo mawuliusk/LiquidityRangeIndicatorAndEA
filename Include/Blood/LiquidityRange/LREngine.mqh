@@ -25,6 +25,8 @@ string      g_symbols[];
 int         g_symbolCount = 0;
 string      g_tfs[];
 int         g_tfCount = 0;
+string      g_htfs[];
+int         g_htfCount = 0;
 
 struct LRPair
 {
@@ -104,6 +106,49 @@ void LR_TradeRemove(const int idx)
       g_trades[i] = g_trades[i + 1];
    g_tradeCount--;
    ArrayResize(g_trades, g_tradeCount);
+}
+
+//+------------------------------------------------------------------+
+//| Symbol/timeframe pair registry                                   |
+//+------------------------------------------------------------------+
+int LR_FindPair(const string symbol, const string tfStr)
+{
+   for(int i = 0; i < g_pairCount; i++)
+      if(g_pairs[i].symbol == symbol && g_pairs[i].tfStr == tfStr)
+         return i;
+   return -1;
+}
+
+void LR_AddPair(const string symbol, const string tfStr,
+                const ENUM_TIMEFRAMES tf, const bool tradeable)
+{
+   int i = LR_FindPair(symbol, tfStr);
+   if(i >= 0)
+   {
+      if(tradeable)
+         g_pairs[i].tradeable = true;
+      return;
+   }
+
+   ArrayResize(g_pairs, g_pairCount + 1);
+   g_pairs[g_pairCount].symbol        = symbol;
+   g_pairs[g_pairCount].tfStr         = tfStr;
+   g_pairs[g_pairCount].tf            = tf;
+   g_pairs[g_pairCount].lastBarOpen   = 0;
+   g_pairs[g_pairCount].lastProcessed = 0;
+   g_pairs[g_pairCount].tradeable     = tradeable;
+   g_pairCount++;
+}
+
+//+------------------------------------------------------------------+
+//| Is this timeframe part of the HTF bias list?                     |
+//+------------------------------------------------------------------+
+bool LR_IsHTFTf(const string tfStr)
+{
+   for(int i = 0; i < g_htfCount; i++)
+      if(g_htfs[i] == tfStr)
+         return true;
+   return false;
 }
 
 //+------------------------------------------------------------------+
@@ -445,6 +490,39 @@ bool LR_FindEntryPOI(const LRRange &r, const MqlRates &data[],
 }
 
 //+------------------------------------------------------------------+
+//| Higher timeframe bias                                            |
+//|   An armed HTF range in the SAME direction must exist, and the    |
+//|   price must sit between its -25% and 100% levels.               |
+//|   With an empty HTF list the filter is disabled.                 |
+//+------------------------------------------------------------------+
+bool LR_HTFBias(const string symbol, const bool isBuy, const double price)
+{
+   if(g_htfCount == 0)
+      return true;
+
+   for(int i = 0; i < g_rangeCount; i++)
+   {
+      if(g_ranges[i].symbol != symbol)
+         continue;
+      if(g_ranges[i].isBuy != isBuy)
+         continue;
+      if(!g_ranges[i].grabbed || g_ranges[i].retired)
+         continue;
+      if(!LR_IsHTFTf(g_ranges[i].tfStr))
+         continue;
+
+      double a  = LR_PriceAt(g_ranges[i].lv, -25.0);
+      double b  = LR_PriceAt(g_ranges[i].lv, 100.0);
+      double lo = (a < b ? a : b);
+      double hi = (a > b ? a : b);
+
+      if(price >= lo && price <= hi)
+         return true;
+   }
+   return false;
+}
+
+//+------------------------------------------------------------------+
 //| Entry pipeline for one symbol/timeframe                          |
 //+------------------------------------------------------------------+
 bool LR_TryEntry(const string symbol, const string tfStr, const MqlRates &data[])
@@ -533,6 +611,13 @@ bool LR_TryEntry(const string symbol, const string tfStr, const MqlRates &data[]
                              DoubleToString(r.lv.lvl50, dg),
                              DoubleToString(pl, dg), DoubleToString(ph, dg),
                              TimeToString(r.grabTime, TIME_DATE|TIME_MINUTES)));
+
+      // higher timeframe bias: same direction, price inside -25%..100%
+      if(!LR_HTFBias(symbol, isBuy, entry))
+      {
+         reason = "no HTF bias";
+         continue;
+      }
 
       // entry band: -25% .. 50% (price terms, mirrored for sells)
       bool outside = isBuy ? (entry < r.lv.neg25 || entry >= r.lv.lvl50)
@@ -1085,7 +1170,8 @@ void LR_EngineTick()
 //+------------------------------------------------------------------+
 //| Initialisation                                                   |
 //+------------------------------------------------------------------+
-bool LR_EngineInit(const LRSettings &cfg, const string symbolsStr, const string tfsStr)
+bool LR_EngineInit(const LRSettings &cfg, const string symbolsStr,
+                   const string tfsStr, const string htfStr)
 {
    g_cfg     = cfg;
    g_lrMagic = cfg.magic;
@@ -1143,6 +1229,33 @@ bool LR_EngineInit(const LRSettings &cfg, const string symbolsStr, const string 
       g_tfs[j + 1] = cur;
    }
 
+   //--- higher timeframes used only for the directional bias
+   string rawHtf[];
+   LR_SplitCSV(htfStr, rawHtf);
+   ArrayResize(g_htfs, 0);
+   g_htfCount = 0;
+   int rawHtfCount = ArraySize(rawHtf);
+   for(int i = 0; i < rawHtfCount; i++)
+   {
+      ENUM_TIMEFRAMES tf = GetPeriodValue(rawHtf[i]);
+      if(tf == PERIOD_CURRENT)
+      {
+         LR_Log("unknown HTF timeframe: " + rawHtf[i]);
+         continue;
+      }
+
+      bool dup = false;
+      for(int j = 0; j < g_htfCount; j++)
+         if(g_htfs[j] == rawHtf[i])
+            dup = true;
+      if(dup)
+         continue;
+
+      ArrayResize(g_htfs, g_htfCount + 1);
+      g_htfs[g_htfCount] = rawHtf[i];
+      g_htfCount++;
+   }
+
    //--- pairs
    g_pairCount = 0;
    ArrayResize(g_pairs, 0);
@@ -1154,36 +1267,19 @@ bool LR_EngineInit(const LRSettings &cfg, const string symbolsStr, const string 
          continue;
       }
       for(int t = 0; t < g_tfCount; t++)
-      {
-         ArrayResize(g_pairs, g_pairCount + 1);
-         g_pairs[g_pairCount].symbol        = g_symbols[s];
-         g_pairs[g_pairCount].tfStr         = g_tfs[t];
-         g_pairs[g_pairCount].tf            = GetPeriodValue(g_tfs[t]);
-         g_pairs[g_pairCount].lastBarOpen   = 0;
-         g_pairs[g_pairCount].lastProcessed = 0;
-         g_pairs[g_pairCount].tradeable     = true;
-         g_pairCount++;
-      }
+         LR_AddPair(g_symbols[s], g_tfs[t], GetPeriodValue(g_tfs[t]), true);
+
+      //--- HTF pairs: tracked for the bias, never traded
+      for(int t = 0; t < g_htfCount; t++)
+         LR_AddPair(g_symbols[s], g_htfs[t], GetPeriodValue(g_htfs[t]), false);
    }
 
    //--- the chart's own symbol/timeframe is always tracked for display, so the
    //--- chart shows ranges even when it is not part of the traded list
-   bool chartPairFound = false;
    string chartTfStr = GetPeriodCode(_Period);
-   for(int i = 0; i < g_pairCount; i++)
-      if(g_pairs[i].symbol == _Symbol && g_pairs[i].tfStr == chartTfStr)
-         chartPairFound = true;
-
-   if(!chartPairFound)
+   if(LR_FindPair(_Symbol, chartTfStr) < 0)
    {
-      ArrayResize(g_pairs, g_pairCount + 1);
-      g_pairs[g_pairCount].symbol        = _Symbol;
-      g_pairs[g_pairCount].tfStr         = chartTfStr;
-      g_pairs[g_pairCount].tf            = _Period;
-      g_pairs[g_pairCount].lastBarOpen   = 0;
-      g_pairs[g_pairCount].lastProcessed = 0;
-      g_pairs[g_pairCount].tradeable     = false;
-      g_pairCount++;
+      LR_AddPair(_Symbol, chartTfStr, _Period, false);
       LR_Log(StringFormat("chart %s %s is not in the traded list - ranges shown, "
                           "no trades on this chart. Add it to InpSymbols to trade it.",
                           _Symbol, chartTfStr));
@@ -1224,6 +1320,23 @@ bool LR_EngineInit(const LRSettings &cfg, const string symbolsStr, const string 
 
    LR_Log(StringFormat("initialised: %d symbols x %d timeframes, %d ranges tracked (%d armed)",
                        g_symbolCount, g_tfCount, g_rangeCount, armed));
+
+   string htfList = "";
+   for(int i = 0; i < g_htfCount; i++)
+      htfList += (i > 0 ? "," : "") + g_htfs[i];
+   LR_Log(htfList == "" ? "HTF bias: disabled"
+                        : "HTF bias: " + htfList + " (-25%..100% of an armed HTF range)");
+
+   int maxEntrySec = 0;
+   for(int i = 0; i < g_tfCount; i++)
+   {
+      int sec = PeriodSeconds(GetPeriodValue(g_tfs[i]));
+      if(sec > maxEntrySec)
+         maxEntrySec = sec;
+   }
+   for(int i = 0; i < g_htfCount; i++)
+      if(PeriodSeconds(GetPeriodValue(g_htfs[i])) <= maxEntrySec)
+         LR_Log("WARNING: HTF " + g_htfs[i] + " is not higher than every entry timeframe");
 
    if(armed == 0)
       LR_Log("WARNING: no armed ranges after the backfill - no trade is possible "
