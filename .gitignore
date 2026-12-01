@@ -15,6 +15,9 @@
 !/REFINEMENTS.md
 !/docs/
 
+# --- ...and exported OpenCode session transcripts ---------------------------
+!/opencode exports/
+
 # --- Indicator: only the source of this application -----------------------
 !/Indicators/
 /Indicators/*
