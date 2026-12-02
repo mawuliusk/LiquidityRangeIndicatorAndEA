@@ -1,4 +1,4 @@
-//+------------------------------------------------------------------+
+﻿//+------------------------------------------------------------------+
 //| LREngine.mqh                                                     |
 //| Range tracker, entry pipeline, trade management, persistence     |
 //| and drawing for the LiquidityRange Expert Advisor.                |
@@ -25,8 +25,6 @@ string      g_symbols[];
 int         g_symbolCount = 0;
 string      g_tfs[];
 int         g_tfCount = 0;
-string      g_htfs[];
-int         g_htfCount = 0;
 
 struct LRPair
 {
@@ -172,37 +170,6 @@ void LR_AddPair(const string symbol, const string tfStr,
    g_pairs[g_pairCount].lastProcessed = 0;
    g_pairs[g_pairCount].tradeable     = tradeable;
    g_pairCount++;
-}
-
-//+------------------------------------------------------------------+
-//| Is this timeframe part of the HTF bias list?                     |
-//+------------------------------------------------------------------+
-bool LR_IsHTFTf(const string tfStr)
-{
-   for(int i = 0; i < g_htfCount; i++)
-      if(g_htfs[i] == tfStr)
-         return true;
-   return false;
-}
-
-//+------------------------------------------------------------------+
-//| Is this timeframe an entry (tradeable) timeframe?                |
-//+------------------------------------------------------------------+
-bool LR_IsEntryTf(const string tfStr)
-{
-   for(int i = 0; i < g_tfCount; i++)
-      if(g_tfs[i] == tfStr)
-         return true;
-   return false;
-}
-
-//+------------------------------------------------------------------+
-//| Bias-only range: an HTF that is not also an entry timeframe.     |
-//| Such ranges are not subject to the formBars expiry.              |
-//+------------------------------------------------------------------+
-bool LR_IsBiasOnlyTf(const string tfStr)
-{
-   return (LR_IsHTFTf(tfStr) && !LR_IsEntryTf(tfStr));
 }
 
 //+------------------------------------------------------------------+
@@ -444,17 +411,6 @@ bool LR_PositionExists(const string symbol, const bool isBuy, const bool lockWho
 }
 
 //+------------------------------------------------------------------+
-//| Bias band of a range, in price terms, direction-aware            |
-//+------------------------------------------------------------------+
-void LR_BiasBand(const LRRange &r, double &lo, double &hi)
-{
-   double a = LR_PriceAt(r.lv, g_cfg.biasFromPct);
-   double b = LR_PriceAt(r.lv, g_cfg.biasToPct);
-   lo = (a < b ? a : b);
-   hi = (a > b ? a : b);
-}
-
-//+------------------------------------------------------------------+
 //| Advance one range using new bars only                            |
 //+------------------------------------------------------------------+
 void LR_EvalRange(LRRange &r, const MqlRates &data[])
@@ -476,13 +432,10 @@ void LR_EvalRange(LRRange &r, const MqlRates &data[])
       oldest = (idx > 1 ? idx - 1 : newest);
    }
 
-   //--- an HTF range used only for the bias must not expire on time: it stays
-   //--- valid until the zone itself is lost. Its lifetime is the sentiment.
-   //--- An entry range with an open position also stops ageing: the window
-   //--- resumes when the trade closes, so a slow trade cannot retire the range
-   //--- before its retry can happen.
-   bool biasOnly    = LR_IsBiasOnlyTf(r.tfStr);
-   bool timeLimited = (!biasOnly && !LR_RangeHasOpenTrade(r.key));
+   //--- a range with an open position stops ageing: the window resumes when
+   //--- the trade closes, so a slow trade cannot retire the range before its
+   //--- retry can happen.
+   bool timeLimited = !LR_RangeHasOpenTrade(r.key);
 
    if(oldest > ci - 1)
       oldest = ci - 1;
@@ -522,20 +475,8 @@ void LR_EvalRange(LRRange &r, const MqlRates &data[])
          }
       }
 
-      // termination: a close outside the range's zone.
-      //   entry ranges : close beyond the far border
-      //   bias ranges  : close outside the bias band (either side), so a deep
-      //                  excursion below the origin side spends the range and
-      //                  it cannot revive when price wanders back in
-      bool lost;
-      if(biasOnly)
-      {
-         double blo, bhi;
-         LR_BiasBand(r, blo, bhi);
-         lost = (data[j].close < blo || data[j].close > bhi);
-      }
-      else
-         lost = r.isBuy ? (data[j].close > r.top) : (data[j].close < r.bottom);
+      // termination: a close beyond the far border
+      bool lost = r.isBuy ? (data[j].close > r.top) : (data[j].close < r.bottom);
 
       if(lost)
       {
@@ -612,107 +553,6 @@ bool LR_FindFreshPOI(const MqlRates &data[], const bool isBuy,
       return true;
    }
    return false;
-}
-
-//+------------------------------------------------------------------+
-//| Higher timeframe bias                                            |
-//|   Grouped strictly by direction. The lowest timeframe in the HTF  |
-//|   list that has an ARMED range in that direction is the          |
-//|   governing range; its band then decides. A higher timeframe      |
-//|   never takes over when the chosen one's band excludes the price. |
-//|   With an empty HTF list the filter is disabled.                 |
-//+------------------------------------------------------------------+
-bool LR_HTFBias(const string symbol, const bool isBuy, const double price,
-                string &biasTf, double &bandLo, double &bandHi)
-{
-   biasTf = "";
-   bandLo = 0.0;
-   bandHi = 0.0;
-
-   if(g_htfCount == 0)
-      return true;
-
-   for(int h = 0; h < g_htfCount; h++)
-   {
-      int best = -1;
-
-      for(int i = 0; i < g_rangeCount; i++)
-      {
-         if(g_ranges[i].symbol != symbol || g_ranges[i].tfStr != g_htfs[h])
-            continue;
-         if(g_ranges[i].isBuy != isBuy)          // strictly this direction
-            continue;
-         if(!g_ranges[i].grabbed || g_ranges[i].retired)
-            continue;
-         if(best < 0 || g_ranges[i].grabTime > g_ranges[best].grabTime)
-            best = i;
-      }
-
-      if(best < 0)
-         continue;                               // this TF has no armed range here
-
-      // the lowest armed timeframe is the governing range
-      biasTf = g_htfs[h];
-      double a = LR_PriceAt(g_ranges[best].lv, g_cfg.biasFromPct);
-      double b = LR_PriceAt(g_ranges[best].lv, g_cfg.biasToPct);
-      bandLo = (a < b ? a : b);
-      bandHi = (a > b ? a : b);
-
-      return (price >= bandLo && price <= bandHi);
-   }
-   return false;
-}
-
-//+------------------------------------------------------------------+
-//| Supersede older bias within one timeframe: once a newer range in  |
-//| the same direction arms, it replaces every older armed bias range |
-//| of that symbol/timeframe/direction.                               |
-//+------------------------------------------------------------------+
-void LR_SupersedeBiasRanges(const string symbol, const string tfStr)
-{
-   if(!LR_IsBiasOnlyTf(tfStr))
-      return;
-
-   for(int d = 0; d < 2; d++)
-   {
-      bool isBuy = (d == LR_DIR_BUY);
-      int newest = -1;
-
-      for(int i = 0; i < g_rangeCount; i++)
-      {
-         if(g_ranges[i].symbol != symbol || g_ranges[i].tfStr != tfStr)
-            continue;
-         if(g_ranges[i].isBuy != isBuy)
-            continue;
-         if(!g_ranges[i].grabbed || g_ranges[i].retired)
-            continue;
-         if(newest < 0 || g_ranges[i].grabTime > g_ranges[newest].grabTime)
-            newest = i;
-      }
-
-      if(newest < 0)
-         continue;
-
-      for(int i = 0; i < g_rangeCount; i++)
-      {
-         if(i == newest)
-            continue;
-         if(g_ranges[i].symbol != symbol || g_ranges[i].tfStr != tfStr)
-            continue;
-         if(g_ranges[i].isBuy != isBuy)
-            continue;
-         if(!g_ranges[i].grabbed || g_ranges[i].retired)
-            continue;
-
-         g_ranges[i].retired       = true;
-         g_ranges[i].violated      = true;      // ends the drawn box here
-         g_ranges[i].violationTime = TimeCurrent();
-         LR_MetaStore(g_ranges[i]);
-
-         LR_Log(StringFormat("%s %s %s: bias range superseded by a newer one",
-                             symbol, tfStr, isBuy ? "BUY" : "SELL"));
-      }
-   }
 }
 
 //+------------------------------------------------------------------+
@@ -815,26 +655,6 @@ bool LR_TryEntry(const string symbol, const string tfStr, const MqlRates &data[]
                              DoubleToString(r.lv.lvl50, dg),
                              DoubleToString(pl, dg), DoubleToString(ph, dg),
                              TimeToString(r.grabTime, TIME_DATE|TIME_MINUTES)));
-
-      // higher timeframe bias: the lowest armed HTF range in this direction
-      // is the governing range; its band decides. See LR_HTFBias().
-      string biasTf = "";
-      double bandLo = 0.0, bandHi = 0.0;
-      if(!LR_HTFBias(symbol, isBuy, entry, biasTf, bandLo, bandHi))
-      {
-         int bd = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
-         if(biasTf == "")
-            reason = "no armed HTF range in this direction";
-         else
-            reason = StringFormat("%s band [%s .. %s] excludes the price",
-                                  biasTf, DoubleToString(bandLo, bd),
-                                  DoubleToString(bandHi, bd));
-         if(g_cfg.verbose)
-            LR_Log("   rejected: " + reason);
-         continue;
-      }
-      if(g_cfg.verbose)
-         LR_Log("   HTF bias granted by " + biasTf);
 
       // entry band: -25% .. 50% (price terms, mirrored for sells)
       bool outside = isBuy ? (entry < r.lv.neg25 || entry >= r.lv.lvl50)
@@ -1171,10 +991,6 @@ void LR_RefreshPair(const int pairIdx)
       ArrayResize(g_ranges, g_rangeCount);
    }
 
-   //--- a newer armed bias range replaces the older ones on its timeframe
-   if(LR_IsBiasOnlyTf(tfStr))
-      LR_SupersedeBiasRanges(symbol, tfStr);
-
    //--- live entries only (never from the initial backfill)
    if(!full)
    {
@@ -1503,7 +1319,7 @@ void LR_EngineTick()
 //| Initialisation                                                   |
 //+------------------------------------------------------------------+
 bool LR_EngineInit(const LRSettings &cfg, const string symbolsStr,
-                   const string tfsStr, const string htfStr)
+                   const string tfsStr)
 {
    g_cfg     = cfg;
    g_lrMagic = cfg.magic;
@@ -1561,46 +1377,6 @@ bool LR_EngineInit(const LRSettings &cfg, const string symbolsStr,
       g_tfs[j + 1] = cur;
    }
 
-   //--- higher timeframes used only for the directional bias
-   string rawHtf[];
-   LR_SplitCSV(htfStr, rawHtf);
-   ArrayResize(g_htfs, 0);
-   g_htfCount = 0;
-   int rawHtfCount = ArraySize(rawHtf);
-   for(int i = 0; i < rawHtfCount; i++)
-   {
-      ENUM_TIMEFRAMES tf = GetPeriodValue(rawHtf[i]);
-      if(tf == PERIOD_CURRENT)
-      {
-         LR_Log("unknown HTF timeframe: " + rawHtf[i]);
-         continue;
-      }
-
-      bool dup = false;
-      for(int j = 0; j < g_htfCount; j++)
-         if(g_htfs[j] == rawHtf[i])
-            dup = true;
-      if(dup)
-         continue;
-
-      ArrayResize(g_htfs, g_htfCount + 1);
-      g_htfs[g_htfCount] = rawHtf[i];
-      g_htfCount++;
-   }
-
-   //--- ascending: the lowest HTF is consulted first
-   for(int i = 1; i < g_htfCount; i++)
-   {
-      string cur = g_htfs[i];
-      int j = i - 1;
-      while(j >= 0 && PeriodSeconds(GetPeriodValue(g_htfs[j])) > PeriodSeconds(GetPeriodValue(cur)))
-      {
-         g_htfs[j + 1] = g_htfs[j];
-         j--;
-      }
-      g_htfs[j + 1] = cur;
-   }
-
    //--- pairs
    g_pairCount = 0;
    ArrayResize(g_pairs, 0);
@@ -1613,10 +1389,6 @@ bool LR_EngineInit(const LRSettings &cfg, const string symbolsStr,
       }
       for(int t = 0; t < g_tfCount; t++)
          LR_AddPair(g_symbols[s], g_tfs[t], GetPeriodValue(g_tfs[t]), true);
-
-      //--- HTF pairs: tracked for the bias, never traded
-      for(int t = 0; t < g_htfCount; t++)
-         LR_AddPair(g_symbols[s], g_htfs[t], GetPeriodValue(g_htfs[t]), false);
    }
 
    //--- the chart's own symbol/timeframe is always tracked for display, so the
@@ -1666,28 +1438,6 @@ bool LR_EngineInit(const LRSettings &cfg, const string symbolsStr,
    LR_Log(StringFormat("initialised: %d symbols x %d timeframes, %d ranges tracked (%d armed)",
                        g_symbolCount, g_tfCount, g_rangeCount, armed));
 
-   string htfList = "";
-   for(int i = 0; i < g_htfCount; i++)
-      htfList += (i > 0 ? "," : "") + g_htfs[i];
-   LR_Log(htfList == "" ? "HTF bias: disabled"
-                        : StringFormat("HTF bias: %s (%g%%..%g%% of an armed HTF range)",
-                                       htfList, g_cfg.biasFromPct, g_cfg.biasToPct));
-
-   int maxEntrySec = 0;
-   for(int i = 0; i < g_tfCount; i++)
-   {
-      int sec = PeriodSeconds(GetPeriodValue(g_tfs[i]));
-      if(sec > maxEntrySec)
-         maxEntrySec = sec;
-   }
-   for(int i = 0; i < g_htfCount; i++)
-   {
-      if(PeriodSeconds(GetPeriodValue(g_htfs[i])) <= maxEntrySec)
-         LR_Log("WARNING: HTF " + g_htfs[i] + " is not higher than every entry timeframe");
-      if(LR_IsEntryTf(g_htfs[i]))
-         LR_Log("WARNING: " + g_htfs[i] + " is both an entry and an HTF timeframe; "
-                "it keeps the entry expiry, so the bias from it is time-limited");
-   }
 
    if(armed == 0)
       LR_Log("WARNING: no armed ranges after the backfill - no trade is possible "

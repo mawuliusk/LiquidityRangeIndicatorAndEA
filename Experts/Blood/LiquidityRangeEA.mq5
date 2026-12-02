@@ -19,7 +19,6 @@
 input group "Instruments"
 input string InpSymbols         = "Volatility 10 Index,Volatility 10 (1s) Index,Volatility 25 (1s) Index,Volatility 25 Index,Volatility 30 Index,Volatility 30 (1s) Index,Volatility 50 Index,Volatility 50 (1s) Index"; // Symbols to trade (comma separated)
 input string InpTradeTimeframes = "M2,M3,M5";        // Timeframes to analyse, enter and manage (comma separated, lowest first)
-input string InpHTFTimeframes   = "H1,H4";           // Higher timeframes for the directional bias (empty = disabled)
 input int    InpBackfillBars    = 2000;              // History bars used to rebuild ranges at start
 
 //+------------------------------------------------------------------+
@@ -58,13 +57,6 @@ input double InpBE_RR           = 1.0;               // Break-even: minimum risk
 input double InpBE_LevelPct     = 75.0;              // Break-even: range level that must be reached (%)
 input double InpTrailStepPct    = 25.0;              // Trail: stop advances one step per this many % of range
 input int    InpExitPOICount    = 2;                 // Opposite POIs after 100% that close the trade
-
-//+------------------------------------------------------------------+
-//| HTF bias                                                         |
-//+------------------------------------------------------------------+
-input group "HTF bias"
-input double InpHTFBiasFromPct = -60.0;              // Bias band floor, trade direction (%; -60 = 60% beyond the origin)
-input double InpHTFBiasToPct   = 100.0;              // Bias band ceiling, trade direction (%; 100 = far border)
 
 //+------------------------------------------------------------------+
 //| Display                                                          |
@@ -114,8 +106,6 @@ void BuildSettings(LRSettings &s)
    s.beLevelPct      = InpBE_LevelPct;
    s.trailStepPct    = InpTrailStepPct;
    s.exitPOICount    = InpExitPOICount;
-   s.biasFromPct     = InpHTFBiasFromPct;
-   s.biasToPct       = InpHTFBiasToPct;
    s.verbose         = InpVerboseLog;
    s.tradeEnabled    = InpTradeEnabled;
    s.draw            = InpDrawRanges;
@@ -197,16 +187,6 @@ int OnInit()
       Print("OverlapCandles and DrawHistoryBars cannot be negative");
       return INIT_PARAMETERS_INCORRECT;
    }
-   if(InpHTFBiasFromPct >= InpHTFBiasToPct)
-   {
-      Print("HTF bias band: From must be lower than To (e.g. -25 and 100)");
-      return INIT_PARAMETERS_INCORRECT;
-   }
-   if(InpHTFBiasFromPct < -125.0 || InpHTFBiasToPct > 125.0)
-   {
-      Print("HTF bias band must stay within -125..125");
-      return INIT_PARAMETERS_INCORRECT;
-   }
 
    LRSettings s;
    BuildSettings(s);
@@ -219,7 +199,7 @@ int OnInit()
    if(!AccountInfoInteger(ACCOUNT_TRADE_ALLOWED))
       Print("[LiquidityRange] WARNING: trading is disabled for this account");
 
-   if(!LR_EngineInit(s, InpSymbols, InpTradeTimeframes, InpHTFTimeframes))
+   if(!LR_EngineInit(s, InpSymbols, InpTradeTimeframes))
       return INIT_FAILED;
 
    LR_PanelInit();

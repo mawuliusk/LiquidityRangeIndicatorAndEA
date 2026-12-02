@@ -160,8 +160,6 @@ struct LRSettings
    double beLevelPct;
    double trailStepPct;
    int    exitPOICount;
-   double biasFromPct;
-   double biasToPct;
    bool   verbose;
    bool   tradeEnabled;
    bool   draw;

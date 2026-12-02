@@ -96,14 +96,10 @@ A violation kills the **range**, never the **open position**.
 2. **Entry POI confirmed** on the same symbol/TF, after the grab. Detection is the same as the
    range POI (wick + close beyond the wick extreme within `InpMaxGapCandles`), with no
    9–13-candle validation and no grab requirement. Entry right after the confirmation close.
-3. **HTF bias holds** — there must be an armed range on one of the `InpHTFTimeframes`
-   (default `H1,H4`) in the **same direction**, and the entry price must sit between that
-   range's **−25% and 100%** levels. No armed HTF range in that direction → no trade in that
-   direction. An empty HTF list disables the filter.
-4. **Direction lock free** — no live position in that direction on that symbol.
-5. **Entry band** — buy: `level(−25) ≤ entry < level(50)`; sell: `level(50) < entry ≤ level(−25)`.
+3. **Direction lock free** — no live position in that direction on that symbol.
+4. **Entry band** — buy: `level(−25) ≤ entry < level(50)`; sell: `level(50) < entry ≤ level(−25)`.
    This is the whole rule. The SL is **not** constrained by the band and may sit below −25%.
-6. **SL** — just beyond the entry POI, in trigger-price terms:
+5. **SL** — just beyond the entry POI, in trigger-price terms:
 
    | Direction | Stop price | Why |
    | --- | --- | --- |
@@ -119,44 +115,6 @@ A violation kills the **range**, never the **open position**.
    no re-entry attempt consumed**.
 7. **Sizing** — see §6.
 8. **Send** — market order with server-side SL, **no take profit**; consume one attempt.
-
-### HTF bias in detail
-
-An HTF range is detected and armed exactly like an entry-timeframe range — same POI, confirmation,
-grab and violation rules. It is never traded; it only grants direction.
-
-- An LTF **buy** requires some armed HTF **buy** range with `PriceAt(−25) ≤ price ≤ PriceAt(100)`.
-- An LTF **sell** requires some armed HTF **sell** range with `PriceAt(100) ≤ price ≤ PriceAt(−25)`
-  (the bounds are ordered automatically, so the same test works for both directions).
-
-If no such range exists, that direction is closed for LTF entries — from every entry timeframe,
-not just one. The opposite direction is unaffected.
-
-**Selection:** only armed HTF ranges in the trade's direction are considered. The lowest timeframe
-in `InpHTFTimeframes` that has one is the **governing range** (H1 over H4) and is named in the
-verbose log. Its band then decides: inside → open, outside → **closed**, with no takeover by a
-higher timeframe. If no HTF has an armed range in that direction, the direction is closed.
-
-**Superseding:** within a timeframe and direction, a newer armed range replaces the older ones.
-Each timeframe keeps exactly one live bias zone per direction; timeframes do not interfere.
-Entry ranges are never affected.
-
-**Lifetime:** a bias-only HTF range is **not** subject to the `formBars` window. It stays valid
-until a candle **closes outside its band** — on either side — at which point it is retired for good
-and cannot revive if price wanders back in. The upper side is the same test as the far-border
-violation; the lower side is what stops a deep excursion from reactivating a stale zone.
-
-```
-buy  : close < PriceAt(From) or close > PriceAt(To)  -> spent
-sell : close > PriceAt(From) or close < PriceAt(To)  -> spent
-```
-
-The band is `InpHTFBiasFromPct`..`InpHTFBiasToPct` (default −60..100), measured in trade
-direction with `PriceAt()`. A timeframe that appears in *both* the entry and HTF lists keeps the
-entry expiry and logs a warning.
-
-HTF pairs are tracked for the bias but are not tradeable, and their ranges are drawn in the pale
-colours, like the indicator's HTF overlays.
 
 ---
 
@@ -265,7 +223,6 @@ indicator uses.
 ```
 InpSymbols                  "Volatility 10 Index,..."   // traded instruments
 InpTradeTimeframes          "M2,M3,M5"                  // analysed, entered, managed
-InpHTFTimeframes            "H1,H4"                     // directional bias (empty = off)
 InpBackfillBars             2000
 
 InpMinWickRatio             0.05
@@ -289,9 +246,6 @@ InpBE_LevelPct              75.0     // break-even: range level
 InpTrailStepPct             25.0     // trail: stop advances one step per this many % of range
 InpExitPOICount             2        // opposite POIs after 100% that close the trade
 
-InpHTFBiasFromPct           -60.0    // bias band floor (trade direction)
-InpHTFBiasToPct             100.0    // bias band ceiling (trade direction)
-
 InpTradeEnabled             true     // master switch (UI toggle overrides)
 InpDrawRanges               true     // UI toggle
 InpSendAlerts               true     // UI toggle
@@ -308,7 +262,6 @@ InpSendAlerts               true     // UI toggle
 | Grab / violation semantics | `LREngine.mqh` — `LR_EvalRange` |
 | Entry POI live detection | `LREngine.mqh` — `LR_FindEntryPOI` |
 | Entry band, RR, spread-aware SL | `LREngine.mqh` — `LR_TryEntry` |
-| HTF bias (−25%..100% of an armed HTF range) | `LREngine.mqh` — `LR_HTFBias` |
 | Sizing, risk cap, stop level | `LRTrade.mqh` |
 | Break-even and stepped trail | `LREngine.mqh` — `LR_ManageTrades` |
 | Opposite-POI exit after 100% | `LREngine.mqh` — `LR_CheckExitPOIs` |
@@ -328,9 +281,9 @@ Notes:
 ## 13. Open items
 
 1. Migrate the indicator onto `LRAnalyzer.mqh` so there is a single detector (A1, C3).
-2. Strategy Tester validation: single-symbol and multi-symbol runs, worthiness of the 1.5 RR floor
-   with the 90% target, and the effect of the HTF filter on trade count.
+2. Strategy Tester validation: single-symbol and multi-symbol runs, and worthiness of the 1.5 RR
+   floor measured at the 75% level.
 3. Prune the metadata file (it grows for the life of the account).
 
-Resolved: the HTF bias gates entries only — an open trade keeps running to its TP/SL,
-exactly as with the top-border violation rule.
+Removed for now: the HTF bias filter. Its code, inputs and documentation were deleted; it can be
+recovered from git history if the idea returns.
