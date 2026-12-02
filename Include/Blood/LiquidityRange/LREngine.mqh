@@ -615,49 +615,50 @@ bool LR_FindFreshPOI(const MqlRates &data[], const bool isBuy,
 }
 
 //+------------------------------------------------------------------+
-//| Is the price inside a range's bias band?                         |
-//+------------------------------------------------------------------+
-bool LR_PriceInBiasBand(const LRRange &r, const double price)
-{
-   double a  = LR_PriceAt(r.lv, g_cfg.biasFromPct);
-   double b  = LR_PriceAt(r.lv, g_cfg.biasToPct);
-   double lo = (a < b ? a : b);
-   double hi = (a > b ? a : b);
-   return (price >= lo && price <= hi);
-}
-
-//+------------------------------------------------------------------+
 //| Higher timeframe bias                                            |
-//|   HTFs are consulted from the lowest to the highest. The first    |
-//|   timeframe that has an armed range in the requested direction    |
-//|   and contains the price grants the direction and settles the     |
-//|   question. Zones in the opposite direction are ignored - they    |
-//|   never block a higher timeframe from granting the trade.         |
+//|   Grouped strictly by direction. The lowest timeframe in the HTF  |
+//|   list that has an ARMED range in that direction is the          |
+//|   governing range; its band then decides. A higher timeframe      |
+//|   never takes over when the chosen one's band excludes the price. |
 //|   With an empty HTF list the filter is disabled.                 |
 //+------------------------------------------------------------------+
 bool LR_HTFBias(const string symbol, const bool isBuy, const double price,
-                string &biasTf)
+                string &biasTf, double &bandLo, double &bandHi)
 {
    biasTf = "";
+   bandLo = 0.0;
+   bandHi = 0.0;
+
    if(g_htfCount == 0)
       return true;
 
    for(int h = 0; h < g_htfCount; h++)
    {
+      int best = -1;
+
       for(int i = 0; i < g_rangeCount; i++)
       {
          if(g_ranges[i].symbol != symbol || g_ranges[i].tfStr != g_htfs[h])
             continue;
-         if(g_ranges[i].isBuy != isBuy)
+         if(g_ranges[i].isBuy != isBuy)          // strictly this direction
             continue;
          if(!g_ranges[i].grabbed || g_ranges[i].retired)
             continue;
-         if(!LR_PriceInBiasBand(g_ranges[i], price))
-            continue;
-
-         biasTf = g_htfs[h];
-         return true;
+         if(best < 0 || g_ranges[i].grabTime > g_ranges[best].grabTime)
+            best = i;
       }
+
+      if(best < 0)
+         continue;                               // this TF has no armed range here
+
+      // the lowest armed timeframe is the governing range
+      biasTf = g_htfs[h];
+      double a = LR_PriceAt(g_ranges[best].lv, g_cfg.biasFromPct);
+      double b = LR_PriceAt(g_ranges[best].lv, g_cfg.biasToPct);
+      bandLo = (a < b ? a : b);
+      bandHi = (a > b ? a : b);
+
+      return (price >= bandLo && price <= bandHi);
    }
    return false;
 }
@@ -804,13 +805,21 @@ bool LR_TryEntry(const string symbol, const string tfStr, const MqlRates &data[]
                              DoubleToString(pl, dg), DoubleToString(ph, dg),
                              TimeToString(r.grabTime, TIME_DATE|TIME_MINUTES)));
 
-      // higher timeframe bias: same direction, price inside the band.
-      // HTFs are consulted lowest first; zones in the opposite direction
-      // are ignored rather than blocking a higher timeframe.
+      // higher timeframe bias: the lowest armed HTF range in this direction
+      // is the governing range; its band decides. See LR_HTFBias().
       string biasTf = "";
-      if(!LR_HTFBias(symbol, isBuy, entry, biasTf))
+      double bandLo = 0.0, bandHi = 0.0;
+      if(!LR_HTFBias(symbol, isBuy, entry, biasTf, bandLo, bandHi))
       {
-         reason = "no HTF bias";
+         int bd = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
+         if(biasTf == "")
+            reason = "no armed HTF range in this direction";
+         else
+            reason = StringFormat("%s band [%s .. %s] excludes the price",
+                                  biasTf, DoubleToString(bandLo, bd),
+                                  DoubleToString(bandHi, bd));
+         if(g_cfg.verbose)
+            LR_Log("   rejected: " + reason);
          continue;
       }
       if(g_cfg.verbose)

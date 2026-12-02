@@ -118,15 +118,22 @@ sell: PriceAt(100) ≤ price ≤ PriceAt(-60)
 
 Defaults: `InpHTFBiasFromPct = -60`, `InpHTFBiasToPct = 100`, both in trade direction.
 
-### Priority — lowest timeframe first
+### Selection — per direction, lowest timeframe first
 
-`InpHTFTimeframes` is sorted ascending at startup (`H1,H4` → H1 first). For a requested direction
-the list is consulted in that order, and the **first** timeframe that has an armed range **in that
-direction** containing the price grants the trade. The granting timeframe is reported in the
-verbose log.
+For a requested direction, only armed HTF ranges **in that direction** are considered. The lowest
+timeframe in `InpHTFTimeframes` that has one is chosen as the **governing range** — with `H1,H4`
+armed, H1 governs. Its name is reported in the verbose log.
 
-Zones in the opposite direction are ignored — they never block a higher timeframe from granting
-the trade. If no HTF has a matching zone, the direction is closed.
+That range's band then decides:
+
+```
+buy : PriceAt(-60) ≤ price ≤ PriceAt(100)
+sell: PriceAt(100) ≤ price ≤ PriceAt(-60)
+```
+
+If the governing range's band excludes the price, the direction is **closed** — a higher timeframe
+with a qualifying zone does not take over. If no HTF has an armed range in that direction, the
+direction is closed.
 
 ### Superseding — per timeframe
 

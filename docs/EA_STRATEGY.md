@@ -132,11 +132,10 @@ grab and violation rules. It is never traded; it only grants direction.
 If no such range exists, that direction is closed for LTF entries — from every entry timeframe,
 not just one. The opposite direction is unaffected.
 
-**Priority:** HTFs are consulted lowest first (`InpHTFTimeframes` is sorted ascending). The first
-timeframe with an armed range **in the trade's direction** containing the price grants it, and
-that timeframe is named in the verbose log. Zones in the opposite direction are ignored — they do
-not block a higher timeframe from granting the trade. If no HTF has a matching zone, the direction
-is closed.
+**Selection:** only armed HTF ranges in the trade's direction are considered. The lowest timeframe
+in `InpHTFTimeframes` that has one is the **governing range** (H1 over H4) and is named in the
+verbose log. Its band then decides: inside → open, outside → **closed**, with no takeover by a
+higher timeframe. If no HTF has an armed range in that direction, the direction is closed.
 
 **Superseding:** within a timeframe and direction, a newer armed range replaces the older ones.
 Each timeframe keeps exactly one live bias zone per direction; timeframes do not interfere.
