@@ -615,9 +615,23 @@ bool LR_FindFreshPOI(const MqlRates &data[], const bool isBuy,
 }
 
 //+------------------------------------------------------------------+
+//| Is the price inside a range's bias band?                         |
+//+------------------------------------------------------------------+
+bool LR_PriceInBiasBand(const LRRange &r, const double price)
+{
+   double a  = LR_PriceAt(r.lv, g_cfg.biasFromPct);
+   double b  = LR_PriceAt(r.lv, g_cfg.biasToPct);
+   double lo = (a < b ? a : b);
+   double hi = (a > b ? a : b);
+   return (price >= lo && price <= hi);
+}
+
+//+------------------------------------------------------------------+
 //| Higher timeframe bias                                            |
-//|   An armed HTF range in the SAME direction must exist, and the    |
-//|   price must sit between its -25% and 100% levels.               |
+//|   HTFs are consulted from the lowest to the highest. The first    |
+//|   timeframe that has an armed range containing the price sets the |
+//|   verdict for that direction: if it is the opposite direction,    |
+//|   higher timeframes do not override it.                          |
 //|   With an empty HTF list the filter is disabled.                 |
 //+------------------------------------------------------------------+
 bool LR_HTFBias(const string symbol, const bool isBuy, const double price)
@@ -625,36 +639,39 @@ bool LR_HTFBias(const string symbol, const bool isBuy, const double price)
    if(g_htfCount == 0)
       return true;
 
-   for(int i = 0; i < g_rangeCount; i++)
+   for(int h = 0; h < g_htfCount; h++)
    {
-      if(g_ranges[i].symbol != symbol)
-         continue;
-      if(g_ranges[i].isBuy != isBuy)
-         continue;
-      if(!g_ranges[i].grabbed || g_ranges[i].retired)
-         continue;
-      if(!LR_IsHTFTf(g_ranges[i].tfStr))
-         continue;
+      int best = -1;
 
-      double a  = LR_PriceAt(g_ranges[i].lv, g_cfg.biasFromPct);
-      double b  = LR_PriceAt(g_ranges[i].lv, g_cfg.biasToPct);
-      double lo = (a < b ? a : b);
-      double hi = (a > b ? a : b);
+      for(int i = 0; i < g_rangeCount; i++)
+      {
+         if(g_ranges[i].symbol != symbol || g_ranges[i].tfStr != g_htfs[h])
+            continue;
+         if(!g_ranges[i].grabbed || g_ranges[i].retired)
+            continue;
+         if(!LR_PriceInBiasBand(g_ranges[i], price))
+            continue;
+         if(best < 0 || g_ranges[i].grabTime > g_ranges[best].grabTime)
+            best = i;
+      }
 
-      if(price >= lo && price <= hi)
-         return true;
+      // the lowest timeframe with a live zone is authoritative
+      if(best >= 0)
+         return (g_ranges[best].isBuy == isBuy);
    }
    return false;
 }
 
 //+------------------------------------------------------------------+
-//| Supersede older bias: once a newer range in the same direction    |
-//| is armed, it replaces every older armed bias range of that        |
-//| symbol/direction. Only the most recent armed HTF range grants     |
-//| direction.                                                       |
+//| Supersede older bias within one timeframe: once a newer range in  |
+//| the same direction arms, it replaces every older armed bias range |
+//| of that symbol/timeframe/direction.                               |
 //+------------------------------------------------------------------+
-void LR_SupersedeBiasRanges(const string symbol)
+void LR_SupersedeBiasRanges(const string symbol, const string tfStr)
 {
+   if(!LR_IsBiasOnlyTf(tfStr))
+      return;
+
    for(int d = 0; d < 2; d++)
    {
       bool isBuy = (d == LR_DIR_BUY);
@@ -662,9 +679,9 @@ void LR_SupersedeBiasRanges(const string symbol)
 
       for(int i = 0; i < g_rangeCount; i++)
       {
-         if(g_ranges[i].symbol != symbol || g_ranges[i].isBuy != isBuy)
+         if(g_ranges[i].symbol != symbol || g_ranges[i].tfStr != tfStr)
             continue;
-         if(!LR_IsBiasOnlyTf(g_ranges[i].tfStr))
+         if(g_ranges[i].isBuy != isBuy)
             continue;
          if(!g_ranges[i].grabbed || g_ranges[i].retired)
             continue;
@@ -679,9 +696,9 @@ void LR_SupersedeBiasRanges(const string symbol)
       {
          if(i == newest)
             continue;
-         if(g_ranges[i].symbol != symbol || g_ranges[i].isBuy != isBuy)
+         if(g_ranges[i].symbol != symbol || g_ranges[i].tfStr != tfStr)
             continue;
-         if(!LR_IsBiasOnlyTf(g_ranges[i].tfStr))
+         if(g_ranges[i].isBuy != isBuy)
             continue;
          if(!g_ranges[i].grabbed || g_ranges[i].retired)
             continue;
@@ -691,10 +708,8 @@ void LR_SupersedeBiasRanges(const string symbol)
          g_ranges[i].violationTime = TimeCurrent();
          LR_MetaStore(g_ranges[i]);
 
-         LR_Log(StringFormat("%s %s %s: bias range superseded by %s",
-                             symbol, g_ranges[i].tfStr,
-                             isBuy ? "BUY" : "SELL",
-                             g_ranges[newest].tfStr));
+         LR_Log(StringFormat("%s %s %s: bias range superseded by a newer one",
+                             symbol, tfStr, isBuy ? "BUY" : "SELL"));
       }
    }
 }
@@ -1131,9 +1146,9 @@ void LR_RefreshPair(const int pairIdx)
       ArrayResize(g_ranges, g_rangeCount);
    }
 
-   //--- a newer armed bias range replaces the older ones
+   //--- a newer armed bias range replaces the older ones on its timeframe
    if(LR_IsBiasOnlyTf(tfStr))
-      LR_SupersedeBiasRanges(symbol);
+      LR_SupersedeBiasRanges(symbol, tfStr);
 
    //--- live entries only (never from the initial backfill)
    if(!full)
@@ -1546,6 +1561,19 @@ bool LR_EngineInit(const LRSettings &cfg, const string symbolsStr,
       ArrayResize(g_htfs, g_htfCount + 1);
       g_htfs[g_htfCount] = rawHtf[i];
       g_htfCount++;
+   }
+
+   //--- ascending: the lowest HTF is consulted first
+   for(int i = 1; i < g_htfCount; i++)
+   {
+      string cur = g_htfs[i];
+      int j = i - 1;
+      while(j >= 0 && PeriodSeconds(GetPeriodValue(g_htfs[j])) > PeriodSeconds(GetPeriodValue(cur)))
+      {
+         g_htfs[j + 1] = g_htfs[j];
+         j--;
+      }
+      g_htfs[j + 1] = cur;
    }
 
    //--- pairs

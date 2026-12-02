@@ -132,9 +132,12 @@ grab and violation rules. It is never traded; it only grants direction.
 If no such range exists, that direction is closed for LTF entries — from every entry timeframe,
 not just one. The opposite direction is unaffected.
 
-**Superseding:** when a newer HTF range in the same direction arms, it replaces every older armed
-bias range for that symbol/direction — the older ones are retired immediately. Only the newest
-armed range grants direction, across the whole HTF list (a new H1 range replaces an older H4 one).
+**Priority:** HTFs are consulted lowest first (`InpHTFTimeframes` is sorted ascending). The first
+timeframe with an armed range containing the price decides: same direction → open, opposite
+direction → closed, and higher timeframes do not override it.
+
+**Superseding:** within a timeframe and direction, a newer armed range replaces the older ones.
+Each timeframe keeps exactly one live bias zone per direction; timeframes do not interfere.
 Entry ranges are never affected.
 
 **Lifetime:** a bias-only HTF range is **not** subject to the `formBars` window. It stays valid

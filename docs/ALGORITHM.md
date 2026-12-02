@@ -108,8 +108,8 @@ from it is still open.
 
 An HTF range is detected and armed exactly as above and is never traded.
 
-**Direction is open only if** there is an armed HTF range (from `InpHTFTimeframes`, default
-`H1,H4`) in the **same direction** with the price inside its band:
+**Direction is open only if** the lowest HTF that has an armed range containing the price is in the
+**same direction**:
 
 ```
 buy : PriceAt(-60) ≤ price ≤ PriceAt(100)
@@ -118,15 +118,21 @@ sell: PriceAt(100) ≤ price ≤ PriceAt(-60)
 
 Defaults: `InpHTFBiasFromPct = -60`, `InpHTFBiasToPct = 100`, both in trade direction.
 
-No qualifying HTF range → that direction is closed for every entry timeframe.
-The opposite direction is unaffected. Empty HTF list = filter disabled.
+### Priority — lowest timeframe first
 
-**Superseding** — when a newer HTF range in the same direction arms, it **replaces** every older
-armed bias range for that symbol and direction: the older ones are retired immediately. Only the
-most recent armed range grants direction, so a bias cannot outlive the structure that produced it.
+`InpHTFTimeframes` is sorted ascending at startup (`H1,H4` → H1 first). HTFs are consulted in that
+order, and the **first** one with an armed range containing the price is authoritative:
 
-Superseding applies across the whole HTF list, not per timeframe: a newly armed H1 range replaces
-an older armed H4 range. Entry ranges are never affected.
+- same direction as the trade → the direction is open;
+- opposite direction → the direction is **closed**, and higher timeframes do not override it.
+
+If no HTF has an armed range containing the price, the direction is closed.
+
+### Superseding — per timeframe
+
+Within a timeframe and direction, when a newer range arms it **replaces** the older armed ones:
+they are retired immediately. Each timeframe therefore keeps exactly one live bias zone per
+direction, and timeframes do not interfere with each other. Entry ranges are never affected.
 
 ---
 
