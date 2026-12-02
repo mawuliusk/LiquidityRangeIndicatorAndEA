@@ -120,13 +120,13 @@ Defaults: `InpHTFBiasFromPct = -60`, `InpHTFBiasToPct = 100`, both in trade dire
 
 ### Priority — lowest timeframe first
 
-`InpHTFTimeframes` is sorted ascending at startup (`H1,H4` → H1 first). HTFs are consulted in that
-order, and the **first** one with an armed range containing the price is authoritative:
+`InpHTFTimeframes` is sorted ascending at startup (`H1,H4` → H1 first). For a requested direction
+the list is consulted in that order, and the **first** timeframe that has an armed range **in that
+direction** containing the price grants the trade. The granting timeframe is reported in the
+verbose log.
 
-- same direction as the trade → the direction is open;
-- opposite direction → the direction is **closed**, and higher timeframes do not override it.
-
-If no HTF has an armed range containing the price, the direction is closed.
+Zones in the opposite direction are ignored — they never block a higher timeframe from granting
+the trade. If no HTF has a matching zone, the direction is closed.
 
 ### Superseding — per timeframe
 

@@ -629,35 +629,35 @@ bool LR_PriceInBiasBand(const LRRange &r, const double price)
 //+------------------------------------------------------------------+
 //| Higher timeframe bias                                            |
 //|   HTFs are consulted from the lowest to the highest. The first    |
-//|   timeframe that has an armed range containing the price sets the |
-//|   verdict for that direction: if it is the opposite direction,    |
-//|   higher timeframes do not override it.                          |
+//|   timeframe that has an armed range in the requested direction    |
+//|   and contains the price grants the direction and settles the     |
+//|   question. Zones in the opposite direction are ignored - they    |
+//|   never block a higher timeframe from granting the trade.         |
 //|   With an empty HTF list the filter is disabled.                 |
 //+------------------------------------------------------------------+
-bool LR_HTFBias(const string symbol, const bool isBuy, const double price)
+bool LR_HTFBias(const string symbol, const bool isBuy, const double price,
+                string &biasTf)
 {
+   biasTf = "";
    if(g_htfCount == 0)
       return true;
 
    for(int h = 0; h < g_htfCount; h++)
    {
-      int best = -1;
-
       for(int i = 0; i < g_rangeCount; i++)
       {
          if(g_ranges[i].symbol != symbol || g_ranges[i].tfStr != g_htfs[h])
+            continue;
+         if(g_ranges[i].isBuy != isBuy)
             continue;
          if(!g_ranges[i].grabbed || g_ranges[i].retired)
             continue;
          if(!LR_PriceInBiasBand(g_ranges[i], price))
             continue;
-         if(best < 0 || g_ranges[i].grabTime > g_ranges[best].grabTime)
-            best = i;
-      }
 
-      // the lowest timeframe with a live zone is authoritative
-      if(best >= 0)
-         return (g_ranges[best].isBuy == isBuy);
+         biasTf = g_htfs[h];
+         return true;
+      }
    }
    return false;
 }
@@ -804,12 +804,17 @@ bool LR_TryEntry(const string symbol, const string tfStr, const MqlRates &data[]
                              DoubleToString(pl, dg), DoubleToString(ph, dg),
                              TimeToString(r.grabTime, TIME_DATE|TIME_MINUTES)));
 
-      // higher timeframe bias: same direction, price inside -25%..100%
-      if(!LR_HTFBias(symbol, isBuy, entry))
+      // higher timeframe bias: same direction, price inside the band.
+      // HTFs are consulted lowest first; zones in the opposite direction
+      // are ignored rather than blocking a higher timeframe.
+      string biasTf = "";
+      if(!LR_HTFBias(symbol, isBuy, entry, biasTf))
       {
          reason = "no HTF bias";
          continue;
       }
+      if(g_cfg.verbose)
+         LR_Log("   HTF bias granted by " + biasTf);
 
       // entry band: -25% .. 50% (price terms, mirrored for sells)
       bool outside = isBuy ? (entry < r.lv.neg25 || entry >= r.lv.lvl50)

@@ -133,8 +133,10 @@ If no such range exists, that direction is closed for LTF entries — from every
 not just one. The opposite direction is unaffected.
 
 **Priority:** HTFs are consulted lowest first (`InpHTFTimeframes` is sorted ascending). The first
-timeframe with an armed range containing the price decides: same direction → open, opposite
-direction → closed, and higher timeframes do not override it.
+timeframe with an armed range **in the trade's direction** containing the price grants it, and
+that timeframe is named in the verbose log. Zones in the opposite direction are ignored — they do
+not block a higher timeframe from granting the trade. If no HTF has a matching zone, the direction
+is closed.
 
 **Superseding:** within a timeframe and direction, a newer armed range replaces the older ones.
 Each timeframe keeps exactly one live bias zone per direction; timeframes do not interfere.
