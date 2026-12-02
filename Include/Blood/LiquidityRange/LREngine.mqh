@@ -737,13 +737,24 @@ bool LR_TryEntry(const string symbol, const string tfStr, const MqlRates &data[]
          continue;
       if(g_ranges[k].attempts >= g_cfg.maxAttempts)
          continue;
-      if(g_ranges[k].windowEnd > 0 && TimeCurrent() >= g_ranges[k].windowEnd)
-      {
-         g_ranges[k].retired = true;
-         continue;
-      }
+
+      // check the lock BEFORE the window: a range with a live position is
+      // paused, so its windowEnd is deliberately in the past
       if(LR_PositionExists(symbol, g_ranges[k].isBuy, lockWhole))
          continue;
+
+      if(g_ranges[k].windowEnd > 0 && TimeCurrent() >= g_ranges[k].windowEnd)
+      {
+         if(!LR_RangeHasOpenTrade(g_ranges[k].key))
+         {
+            g_ranges[k].retired = true;
+            if(g_cfg.verbose)
+               LR_Log(StringFormat("%s %s %s: range retired, window closed",
+                                   symbol, tfStr,
+                                   g_ranges[k].isBuy ? "BUY" : "SELL"));
+         }
+         continue;
+      }
 
       ArrayResize(cand, nc + 1);
       cand[nc] = k;
