@@ -121,6 +121,13 @@ Defaults: `InpHTFBiasFromPct = -60`, `InpHTFBiasToPct = 100`, both in trade dire
 No qualifying HTF range → that direction is closed for every entry timeframe.
 The opposite direction is unaffected. Empty HTF list = filter disabled.
 
+**Superseding** — when a newer HTF range in the same direction arms, it **replaces** every older
+armed bias range for that symbol and direction: the older ones are retired immediately. Only the
+most recent armed range grants direction, so a bias cannot outlive the structure that produced it.
+
+Superseding applies across the whole HTF list, not per timeframe: a newly armed H1 range replaces
+an older armed H4 range. Entry ranges are never affected.
+
 ---
 
 ## 5. Stage D — entry

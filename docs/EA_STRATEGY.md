@@ -132,6 +132,11 @@ grab and violation rules. It is never traded; it only grants direction.
 If no such range exists, that direction is closed for LTF entries — from every entry timeframe,
 not just one. The opposite direction is unaffected.
 
+**Superseding:** when a newer HTF range in the same direction arms, it replaces every older armed
+bias range for that symbol/direction — the older ones are retired immediately. Only the newest
+armed range grants direction, across the whole HTF list (a new H1 range replaces an older H4 one).
+Entry ranges are never affected.
+
 **Lifetime:** a bias-only HTF range is **not** subject to the `formBars` window. It stays valid
 until a candle **closes outside its band** — on either side — at which point it is retired for good
 and cannot revive if price wanders back in. The upper side is the same test as the far-border

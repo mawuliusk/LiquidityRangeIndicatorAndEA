@@ -648,6 +648,58 @@ bool LR_HTFBias(const string symbol, const bool isBuy, const double price)
 }
 
 //+------------------------------------------------------------------+
+//| Supersede older bias: once a newer range in the same direction    |
+//| is armed, it replaces every older armed bias range of that        |
+//| symbol/direction. Only the most recent armed HTF range grants     |
+//| direction.                                                       |
+//+------------------------------------------------------------------+
+void LR_SupersedeBiasRanges(const string symbol)
+{
+   for(int d = 0; d < 2; d++)
+   {
+      bool isBuy = (d == LR_DIR_BUY);
+      int newest = -1;
+
+      for(int i = 0; i < g_rangeCount; i++)
+      {
+         if(g_ranges[i].symbol != symbol || g_ranges[i].isBuy != isBuy)
+            continue;
+         if(!LR_IsBiasOnlyTf(g_ranges[i].tfStr))
+            continue;
+         if(!g_ranges[i].grabbed || g_ranges[i].retired)
+            continue;
+         if(newest < 0 || g_ranges[i].grabTime > g_ranges[newest].grabTime)
+            newest = i;
+      }
+
+      if(newest < 0)
+         continue;
+
+      for(int i = 0; i < g_rangeCount; i++)
+      {
+         if(i == newest)
+            continue;
+         if(g_ranges[i].symbol != symbol || g_ranges[i].isBuy != isBuy)
+            continue;
+         if(!LR_IsBiasOnlyTf(g_ranges[i].tfStr))
+            continue;
+         if(!g_ranges[i].grabbed || g_ranges[i].retired)
+            continue;
+
+         g_ranges[i].retired       = true;
+         g_ranges[i].violated      = true;      // ends the drawn box here
+         g_ranges[i].violationTime = TimeCurrent();
+         LR_MetaStore(g_ranges[i]);
+
+         LR_Log(StringFormat("%s %s %s: bias range superseded by %s",
+                             symbol, g_ranges[i].tfStr,
+                             isBuy ? "BUY" : "SELL",
+                             g_ranges[newest].tfStr));
+      }
+   }
+}
+
+//+------------------------------------------------------------------+
 //| Entry pipeline for one symbol/timeframe                          |
 //+------------------------------------------------------------------+
 bool LR_TryEntry(const string symbol, const string tfStr, const MqlRates &data[])
@@ -1078,6 +1130,10 @@ void LR_RefreshPair(const int pairIdx)
       g_rangeCount--;
       ArrayResize(g_ranges, g_rangeCount);
    }
+
+   //--- a newer armed bias range replaces the older ones
+   if(LR_IsBiasOnlyTf(tfStr))
+      LR_SupersedeBiasRanges(symbol);
 
    //--- live entries only (never from the initial backfill)
    if(!full)
